@@ -22,7 +22,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index f245fedc..0000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1441,1 +1441,38 @@
+@@ -1448,1 +1448,38 @@
  static _Atomic uint32_t g_jcms_wanted;   // the game reads the mouse sensors (dm_joy_mouse_wanted, with InitializeJcms below)
 +// Darksiders II's native touch camera queue. UIKit produces deltas; the guest camera update consumes them on its own thread.
 +static pthread_mutex_t g_ds2_camera_touch_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -75,7 +75,7 @@ index d44dd674..0000000 100644
      UIHoverGestureRecognizer *_nmHover API_AVAILABLE(ios(13.4));
 +    CGPoint _cameraTouchLast;
 +    BOOL _cameraTouchActive;
-@@ -648,2 +648,23 @@
+@@ -688,2 +688,23 @@
  int front_web_touch(void);
 +- (BOOL)usesNativeCameraTouch {
 +    const char *enabled = getenv("DM_DS2_CAMERA_TOUCH");
@@ -99,13 +99,13 @@ index d44dd674..0000000 100644
 +}
 +- (void)cameraTouchEnd { _cameraTouchActive = NO; }
  - (BOOL)controlAt:(CGPoint)p {
-@@ -726,1 +747,2 @@
+@@ -766,1 +787,2 @@
  - (BOOL)controlAt:(CGPoint)p {
 +    if ([self usesNativeCameraTouch] && [self inCameraTouchArea:p]) return YES;
-@@ -731,1 +753,1 @@
+@@ -771,1 +793,1 @@
 -    return _full && !_stick[1] && [self inRightArea:p];
 +    return ![self usesNativeCameraTouch] && _full && !_stick[1] && [self inRightArea:p];
-@@ -755,3 +777,9 @@
+@@ -795,3 +817,9 @@
 -        if (_padOff) { game |= [self gameBegin:t]; continue; }
          CGPoint p = [t locationInView:self];
 -        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
@@ -117,7 +117,7 @@ index d44dd674..0000000 100644
 +            continue;
 +        }
 +        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p) && !cameraArea) { game |= [self gameBegin:t]; continue; }
-@@ -763,2 +791,7 @@
+@@ -803,2 +831,7 @@
          if (hit.kind == DM_PAD_HIT_KEY) { [_owner setObject:@(C_BTN | (uint64_t)lockedKey(hit.key) << 8) forKey:t]; continue; }
 +        if (cameraArea && hit.kind == DM_PAD_HIT_NONE) {
 +            if (_cameraTouchActive) [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
@@ -125,10 +125,10 @@ index d44dd674..0000000 100644
 +            continue;
 +        }
          if (_tap) { game |= [self gameBegin:t]; continue; }
-@@ -780,1 +813,1 @@
+@@ -820,1 +853,1 @@
 -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
 +        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
-@@ -880,4 +913,10 @@
+@@ -920,4 +953,10 @@
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
              if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
                  if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
@@ -139,14 +139,14 @@ index d44dd674..0000000 100644
 +            } else [self cameraTouchMoveTo:p];
 +        }
          else if (c == C_GAME) game = YES;
-@@ -909,2 +948,3 @@
+@@ -949,2 +988,3 @@
          uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
 +        if ((v & 0xff) == C_CAMERA) { [self cameraTouchEnd]; if (!ended) dm_camera_touch_clear(); }
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
-@@ -949,1 +989,1 @@
+@@ -989,1 +1029,1 @@
 -- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
 +- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraTouchEnd]; dm_camera_touch_clear(); if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
-@@ -1032,2 +1072,3 @@
+@@ -1072,2 +1113,3 @@
  - (void)placeHint {
 +    if ([self usesNativeCameraTouch]) { if (!_hint.hidden) [self hideHint]; return; }
      if (g_hintShown && _hint.hidden) return;
