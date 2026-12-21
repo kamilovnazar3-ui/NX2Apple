@@ -137,7 +137,7 @@ index d44dd674..0000000 100644
 -        if (_padOff) { game |= [self gameBegin:t]; continue; }
          CGPoint p = [t locationInView:self];
 -        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
-+        BOOL cameraArea = [self usesNativeCameraTouch] && [self inCameraTouchArea:p];
++        BOOL cameraArea = !_tap && [self usesNativeCameraTouch] && [self inCameraTouchArea:p];
 +        if (_padOff) {
 +            if (!cameraArea) game |= [self gameBegin:t];
 +            else if (_cameraTouchActive) [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
