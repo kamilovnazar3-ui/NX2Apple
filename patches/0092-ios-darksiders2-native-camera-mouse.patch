@@ -45,7 +45,7 @@ index 00000000..00000000 100644
 +#define HID_MOUSE_RING 16
 +static pthread_mutex_t g_hid_mouse_mu = PTHREAD_MUTEX_INITIALIZER;
 +static _Atomic int g_hid_mouse_enabled;
-+static int64_t g_hid_mouse_n;
++static int64_t g_hid_mouse_n, g_hid_mouse_read_n;
 +static int32_t g_hid_mouse_x, g_hid_mouse_y, g_hid_mouse_pending_dx, g_hid_mouse_pending_dy;
 +static HidMouseState g_hid_mouse_ring[HID_MOUSE_RING];
 +
@@ -53,7 +53,7 @@ index 00000000..00000000 100644
 +    pthread_mutex_lock(&g_hid_mouse_mu);
 +    atomic_store(&g_hid_mouse_enabled, !!enabled);
 +    if (!enabled) {
-+        g_hid_mouse_n = 0;
++        g_hid_mouse_n = g_hid_mouse_read_n = 0;
 +        g_hid_mouse_x = g_hid_mouse_y = 0;
 +        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
 +        memset(g_hid_mouse_ring, 0, sizeof g_hid_mouse_ring);
@@ -63,6 +63,7 @@ index 00000000..00000000 100644
 +void dm_hid_mouse_move(float x, float y, float dx, float dy) {
 +    if (!atomic_load(&g_hid_mouse_enabled)) return;
 +    pthread_mutex_lock(&g_hid_mouse_mu);
++    if (!atomic_load(&g_hid_mouse_enabled)) { pthread_mutex_unlock(&g_hid_mouse_mu); return; }
 +    g_hid_mouse_x = (int32_t)lrintf(x * 1280.f);
 +    g_hid_mouse_y = (int32_t)lrintf(y * 720.f);
 +    int32_t mx = (int32_t)lrintf(dx * 1280.f), my = (int32_t)lrintf(dy * 720.f);
@@ -77,16 +78,15 @@ index 00000000..00000000 100644
 +HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "Darksiders II: virtual mouse history", int, h_hid_MouseStates, void *out, int n) {
 +    if (!atomic_load(&g_hid_mouse_enabled) || !out || n <= 0) return 0;
 +    pthread_mutex_lock(&g_hid_mouse_mu);
-+    int count = (int)(g_hid_mouse_n < n ? g_hid_mouse_n : n);
++    int64_t available = g_hid_mouse_n - g_hid_mouse_read_n;
++    int count = (int)(available < n ? available : n);
 +    if (count > HID_MOUSE_RING) count = HID_MOUSE_RING;
-+    if (!count) {
-+        HidMouseState state = {atomic_fetch_add(&g_sampling, 1) + 1, g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
-+        memcpy(out, &state, sizeof state);
-+        count = 1;
-+    } else {
++    if (count > 0) {
 +        HidMouseState *states = out;
 +        for (int i = 0; i < count; i++)
 +            states[i] = g_hid_mouse_ring[(g_hid_mouse_n - 1 - i) % HID_MOUSE_RING];
++        g_hid_mouse_read_n = g_hid_mouse_n;
++        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
 +    }
 +    pthread_mutex_unlock(&g_hid_mouse_mu);
 +    return count;
