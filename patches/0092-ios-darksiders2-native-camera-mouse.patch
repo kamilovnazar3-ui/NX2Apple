@@ -128,16 +128,15 @@ index d44dd674..00000000 100644
 +                  DM_HOST_MOUSE_FLAG_ABS);
 +    _cameraMouseActive = NO;
 +}
-@@ -648,0 +681,9 @@ - (BOOL)controlAt:(CGPoint)p {
-+-    if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
-++    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
-+    if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
-+    if (_tap) return NO;
-+    if ([self btnAt:p] >= 0) return YES;
-+    if (dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1) return YES;
-+    if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
-+    if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
-+    return _full && !_stick[1] && [self inRightArea:p];
+@@ -648,8 +681,9 @@ - (BOOL)controlAt:(CGPoint)p {
++    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
+     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
+     if (_tap) return NO;
+     if ([self btnAt:p] >= 0) return YES;
+     if (dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1) return YES;
+     if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+     if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+     return _full && !_stick[1] && [self inRightArea:p];
 @@ -665,2 +699,7 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
 -        if (_padOff) { game |= [self gameBegin:t]; continue; }
          CGPoint p = [t locationInView:self];
