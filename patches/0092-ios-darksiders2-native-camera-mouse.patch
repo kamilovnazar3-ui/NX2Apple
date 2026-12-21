@@ -10,9 +10,9 @@ actual camera response still requires in-device verification.
 Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
- dm/host/hle_hid.c             | 91 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
- dm/ios/Sources/DmGamepad.m    | 59 +++++++++++++++++++++++++++++++++++++++++++++++++++++++-------
- 3 files changed, 142 insertions(+), 13 deletions(-)
+ dm/host/hle_hid.c             | 92 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
+ dm/ios/Sources/DmGamepad.m    | 59 ++++++++++++++++++++++++++++++++++++++++++++++++-------
+ 3 files changed, 143 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
 index 0e52fa744151ba0509bac452735944176bb5d6c0..00000000 100644
@@ -32,7 +32,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1818,5 +1818,72 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
+@@ -1818,5 +1818,73 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 -// Mouse / keyboard: not connected
 -HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
 -HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
@@ -85,6 +85,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +    pthread_mutex_unlock(&g_hid_mouse_mu);
 +}
 +HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "Darksiders II: initialize the virtual HID mouse", void, h_hid_InitMouse, void) {}
++// GetMouseStates follows the SDK's HID LIFO contract: newest first, consecutive sampling numbers.
 +HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "Darksiders II: virtual mouse history", int, h_hid_MouseStates, void *out, int n) {
 +    if (!atomic_load(&g_hid_mouse_enabled) || !out || n <= 0) return 0;
 +    pthread_mutex_lock(&g_hid_mouse_mu);
