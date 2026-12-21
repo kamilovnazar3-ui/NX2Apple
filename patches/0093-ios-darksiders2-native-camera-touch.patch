@@ -12,7 +12,7 @@ diff --git a/dm/host/front.h b/dm/host/front.h
 index 5120d47a..0000000 100644
 --- a/dm/host/front.h
 +++ b/dm/host/front.h
-@@ -111,1 +111,4 @@
+@@ -107,1 +107,4 @@
  void dm_host_mouse(float nx, float ny, float dx, float dy, int wheel_x, int wheel_y, uint32_t buttons, uint32_t flags);
 +void dm_camera_touch_push(float dx, float dy);
 +void dm_camera_touch_clear(void);
@@ -69,13 +69,13 @@ index d44dd674..0000000 100644
 @@ -41,1 +41,1 @@
 -enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
 +enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_CAMERA, C_CAMERA_IGNORE };   // touch ownership; C_CAMERA adjusts Darksiders II camera directly
-@@ -347,3 +347,5 @@
+@@ -345,3 +345,5 @@
      UITouch *_game[16];                           // touches on the game's touch screen by finger slot
      CGPoint _nmLast; BOOL _nmActive;              // virtual Switch 2 Nmouse state for unclaimed touches / pointer hover
      UIHoverGestureRecognizer *_nmHover API_AVAILABLE(ios(13.4));
 +    CGPoint _cameraTouchLast;
 +    BOOL _cameraTouchActive;
-@@ -688,2 +688,23 @@
+@@ -765,2 +765,23 @@
  int front_web_touch(void);
 +- (BOOL)usesNativeCameraTouch {
 +    const char *enabled = getenv("DM_DS2_CAMERA_TOUCH");
