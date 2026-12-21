@@ -22,7 +22,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index f245fedc..0000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1441,1 +1441,39 @@
+@@ -1441,1 +1441,38 @@
  static _Atomic uint32_t g_jcms_wanted;   // the game reads the mouse sensors (dm_joy_mouse_wanted, with InitializeJcms below)
 +// Darksiders II's native touch camera queue. UIKit produces deltas; the guest camera update consumes them on its own thread.
 +static pthread_mutex_t g_ds2_camera_touch_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -81,7 +81,7 @@ index d44dd674..0000000 100644
 @@ -731,1 +733,1 @@
 -    return _full && !_stick[1] && [self inRightArea:p];
 +    return ![self usesNativeCameraTouch] && _full && !_stick[1] && [self inRightArea:p];
-@@ -648,2 +648,25 @@
+@@ -648,2 +648,23 @@
  int front_web_touch(void);
 +- (BOOL)usesNativeCameraTouch {
 +    const char *enabled = getenv("DM_DS2_CAMERA_TOUCH");
@@ -125,10 +125,10 @@ index d44dd674..0000000 100644
 +            continue;
 +        }
          if (_tap) { game |= [self gameBegin:t]; continue; }
-@@ -? ,? +? ,? @@
+@@ -780,1 +780,1 @@
          if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
 +        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
-@@ -880,5 +880,11 @@
+@@ -880,4 +880,10 @@
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
              if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
                  if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
@@ -155,7 +155,7 @@ diff --git a/dm/ios/project-framework.yml b/dm/ios/project-framework.yml
 index 0bc3f7a9..0000000 100644
 --- a/dm/ios/project-framework.yml
 +++ b/dm/ios/project-framework.yml
-@@ -153,2 +153,3 @@
+@@ -153,3 +153,4 @@
        - path: framework/DmGameMarker.m
        - path: framework/ShellGlue.m
 +      - path: framework/CameraTouchHook.S
@@ -165,7 +165,7 @@ diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
 index 12fc7c8b..0000000 100755
 --- a/dm/ios/tools/build_ipa.sh
 +++ b/dm/ios/tools/build_ipa.sh
-@@ -204,1 +204,8 @@
+@@ -204,1 +204,7 @@
  # The shader libraries go into the archive as DmIOS.app/msl/<folder>, or an NVN game's as the file DmIOS.app/msl/<folder>.img (main.m sets DM_MSL_DIR to msl)
 +if [ "$GAME" = "010071800BA98000" ]; then
 +  mkdir -p Gen/dm || die "mkdir Gen/dm for Darksiders II camera flag"
@@ -189,7 +189,7 @@ new file mode 100644
 index 00000000..00000000
 --- /dev/null
 +++ b/dm/ios/framework/CameraTouchHook.S
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +// The guest camera update enters with x20 = TargetCameraState*.
 +// Replay the replaced ldr x0, [x0, #0x30] after consuming touch deltas.
 +.section __TEXT,__text,regular,pure_instructions
