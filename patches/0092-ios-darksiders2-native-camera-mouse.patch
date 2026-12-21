@@ -167,7 +167,7 @@ index d44dd674..00000000 100644
 @@ -704,1 +750,2 @@ - (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
 +        if ((v & 0xff) == C_MOUSE) [self cameraMouseEnd];
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
-@@ -714,2 +761,1 @@ - (void)reset {
+@@ -714,1 +761,1 @@ - (void)reset {
 -- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
 +- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraMouseEnd]; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
 -- 
