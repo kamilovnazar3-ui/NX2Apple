@@ -180,7 +180,7 @@ index 12fc7c8b..0000000 100755
    BUILT=$DD/Build/Products/Release-iphoneos/$FW_NAME.framework
    [ -f "$BUILT/$FW_NAME" ] || die "no built framework $BUILT"
 +  if [ "$GAME" = "010071800BA98000" ]; then
-+    "\${DM_PYTHON:-python3}" "$DM/ios/tools/patch_ds2_camera.py" "$BUILT/$FW_NAME" "Gen/dm/main.fixups.tsv" "$GAME" || die "Darksiders II native camera patch"
++    "${DM_PYTHON:-python3}" "$DM/ios/tools/patch_ds2_camera.py" "$BUILT/$FW_NAME" "Gen/dm/main.fixups.tsv" "$GAME" || die "Darksiders II native camera patch"
 +  fi
    OUTFW=$FRAMEWORK_ONLY/$FW_NAME.framework; mkdir -p "$OUTFW"
 
