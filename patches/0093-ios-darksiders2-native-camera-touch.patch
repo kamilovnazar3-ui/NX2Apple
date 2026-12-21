@@ -117,17 +117,17 @@ index d44dd674..0000000 100644
 +            continue;
 +        }
 +        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p) && !cameraArea) { game |= [self gameBegin:t]; continue; }
-@@ -803,2 +831,7 @@
+@@ -803,2 +831,2 @@
          if (hit.kind == DM_PAD_HIT_KEY) { [_owner setObject:@(C_BTN | (uint64_t)lockedKey(hit.key) << 8) forKey:t]; continue; }
-+        if (cameraArea && hit.kind == DM_PAD_HIT_NONE) {
+         if (_tap) { game |= [self gameBegin:t]; continue; }
+@@ -820,1 +853,6 @@
+-        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
++        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
++        if (kind == C_NONE && cameraArea) {
 +            if (_cameraTouchActive) [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
 +            else { [_owner setObject:@(C_CAMERA) forKey:t]; [self cameraTouchBeginAt:p]; }
 +            continue;
 +        }
-         if (_tap) { game |= [self gameBegin:t]; continue; }
-@@ -820,1 +853,1 @@
--        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
-+        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
 @@ -920,4 +953,10 @@
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
              if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
