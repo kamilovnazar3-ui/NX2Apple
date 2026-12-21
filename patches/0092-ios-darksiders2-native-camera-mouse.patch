@@ -31,7 +31,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index 00000000..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1818,5 +1818,59 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
+@@ -1818,5 +1818,67 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 -// Mouse / keyboard: not connected
 -HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
 -HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
@@ -51,12 +51,20 @@ index 00000000..00000000 100644
 +
 +void dm_hid_mouse_enable(int enabled) {
 +    pthread_mutex_lock(&g_hid_mouse_mu);
++    int was_enabled = atomic_load(&g_hid_mouse_enabled);
 +    atomic_store(&g_hid_mouse_enabled, !!enabled);
 +    if (!enabled) {
 +        g_hid_mouse_n = g_hid_mouse_read_n = 0;
 +        g_hid_mouse_x = g_hid_mouse_y = 0;
 +        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
 +        memset(g_hid_mouse_ring, 0, sizeof g_hid_mouse_ring);
++    } else if (!was_enabled) {
++        // Publish an initial connected sample so GetMouseStates can discover the pointer before the first swipe.
++        g_hid_mouse_x = 640; g_hid_mouse_y = 360;
++        int64_t sequence = ++g_hid_mouse_n;
++        int64_t sample = atomic_fetch_add(&g_sampling, 1) + 1;
++        g_hid_mouse_ring[(sequence - 1) % HID_MOUSE_RING] =
++            (HidMouseState){sample, g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
 +    }
 +    pthread_mutex_unlock(&g_hid_mouse_mu);
 +}
