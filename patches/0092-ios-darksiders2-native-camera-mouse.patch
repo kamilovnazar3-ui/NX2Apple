@@ -46,7 +46,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +#define HID_MOUSE_RING 16
 +static pthread_mutex_t g_hid_mouse_mu = PTHREAD_MUTEX_INITIALIZER;
 +static _Atomic int g_hid_mouse_enabled;
-+static int64_t g_hid_mouse_n, g_hid_mouse_read_n;
++static int64_t g_hid_mouse_n, g_hid_mouse_read_n, g_hid_mouse_sampling;
 +static int32_t g_hid_mouse_x, g_hid_mouse_y, g_hid_mouse_pending_dx, g_hid_mouse_pending_dy;
 +static HidMouseState g_hid_mouse_ring[HID_MOUSE_RING];
 +
@@ -55,7 +55,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +    int was_enabled = atomic_load(&g_hid_mouse_enabled);
 +    atomic_store(&g_hid_mouse_enabled, !!enabled);
 +    if (!enabled) {
-+        g_hid_mouse_n = g_hid_mouse_read_n = 0;
++        g_hid_mouse_n = g_hid_mouse_read_n = g_hid_mouse_sampling = 0;
 +        g_hid_mouse_x = g_hid_mouse_y = 0;
 +        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
 +        memset(g_hid_mouse_ring, 0, sizeof g_hid_mouse_ring);
@@ -63,7 +63,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +        // Publish an initial connected sample so GetMouseStates can discover the pointer before the first swipe.
 +        g_hid_mouse_x = 640; g_hid_mouse_y = 360;
 +        int64_t sequence = ++g_hid_mouse_n;
-+        int64_t sample = atomic_fetch_add(&g_sampling, 1) + 1;
++        int64_t sample = ++g_hid_mouse_sampling;
 +        g_hid_mouse_ring[(sequence - 1) % HID_MOUSE_RING] =
 +            (HidMouseState){sample, g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
 +    }
@@ -79,7 +79,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +    g_hid_mouse_pending_dx += mx;
 +    g_hid_mouse_pending_dy += my;
 +    int64_t sequence = ++g_hid_mouse_n;
-+    int64_t sample = atomic_fetch_add(&g_sampling, 1) + 1;
++    int64_t sample = ++g_hid_mouse_sampling;
 +    g_hid_mouse_ring[(sequence - 1) % HID_MOUSE_RING] =
 +        (HidMouseState){sample, g_hid_mouse_x, g_hid_mouse_y, mx, my, 0, 0, 0, 2u};
 +    pthread_mutex_unlock(&g_hid_mouse_mu);
@@ -99,7 +99,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
 +    } else {
 +        // Keep the virtual pointer discoverable between movement events.
-+        states[0] = (HidMouseState){atomic_fetch_add(&g_sampling, 1) + 1,
++        states[0] = (HidMouseState){++g_hid_mouse_sampling,
 +                                    g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
 +        count = 1;
 +    }
@@ -118,7 +118,7 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +    if (!s) return;
 +    HidMouseState state = {0};
 +    pthread_mutex_lock(&g_hid_mouse_mu);
-+    state.sampling = atomic_fetch_add(&g_sampling, 1) + 1;
++    state.sampling = ++g_hid_mouse_sampling;
 +    if (atomic_load(&g_hid_mouse_enabled)) {
 +        state.x = g_hid_mouse_x; state.y = g_hid_mouse_y;
 +        state.dx = g_hid_mouse_pending_dx; state.dy = g_hid_mouse_pending_dy;
