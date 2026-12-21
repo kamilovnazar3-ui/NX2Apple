@@ -11,7 +11,7 @@ Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
  dm/host/hle_hid.c             | 91 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
- dm/ios/Sources/DmGamepad.m    | 58 ++++++++++++++++++++++++++++++++++++++++++++++++++++++--------
+ dm/ios/Sources/DmGamepad.m    | 59 +++++++++++++++++++++++++++++++++++++++++++++++++++++++-------
  3 files changed, 142 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
