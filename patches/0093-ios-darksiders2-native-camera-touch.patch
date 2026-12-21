@@ -8,7 +8,7 @@ Reason: Darksiders II needs a title-specific native touch-camera path; route rig
 Issue: Darksiders II IPA 010071800BA98000 — native touch camera support
 
 ---
- 8 files changed, 300 insertions(+), 7 deletions(-)
+ 8 files changed, 300 insertions(+), 8 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
 --- a/dm/host/front.h
@@ -21,7 +21,7 @@ diff --git a/dm/host/front.h b/dm/host/front.h
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1,1 +1,31
+@@ -1,1 +1,31 @@
  HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 + 
 +// Darksiders II native touch-camera deltas. The guest camera update consumes
@@ -227,7 +227,7 @@ diff --git a/dm/ios/framework/CameraTouchHook.S b/dm/ios/framework/CameraTouchHo
 new file mode 100644
 --- /dev/null
 +++ b/dm/ios/framework/CameraTouchHook.S
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,45 @@
 +// Guest TargetCameraState::Update enters with x20 = TargetCameraState*.
 +// Preserve caller-saved state around the host delta consumer, then replay
 +// the original ldr x0, [x0, #0x30] instruction.
