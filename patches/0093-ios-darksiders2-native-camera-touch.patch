@@ -1,35 +1,28 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChatGPT <noreply@openai.com>
-Date: Mon, 21 Dec 2026 06:42:00 +0000
+Date: Mon, 21 Dec 2026 06:55:00 +0000
 Subject: [PATCH] ios: add native Darksiders II camera touch
 
-Issue: Route right-side touch drags into TargetCameraState yaw/pitch directly.
-A title-specific post-link patch calls the host hook from the guest camera
-update, without emulating the virtual right stick or changing physical pads.
+Upstream-Status: fork-only
+Reason: Darksiders II needs a title-specific native touch-camera path; route right-side swipes into the guest camera state without synthesizing right-stick input.
+Issue: Darksiders II IPA 010071800BA98000 — native touch camera support
 
 ---
+ 8 files changed, 300 insertions(+), 7 deletions(-)
+
 diff --git a/dm/host/front.h b/dm/host/front.h
 --- a/dm/host/front.h
 +++ b/dm/host/front.h
-@@ -99,6 +99,9 @@
- typedef struct { uint32_t id; float x, y; } dm_touch;
- void dm_touch_set(const dm_touch *t, int n);
+@@ -1,1 +1,4 @@
  void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; hle_hid.c): as dm_touch_set, but never recorded by DM_REC
 +void dm_camera_touch_push(float dx, float dy);
 +void dm_camera_touch_clear(void);
 +void dm_camera_touch_apply(void *state);
- 
- // Save not written (called by the host's hle_fs.c; the iOS front end provides a strong implementation of the same name that shows the native prompt "Not enough storage. Progress was not saved"; the default weak implementation only logs).
- // Timing: when a save write fails (disk full etc.) within one of the game's save transactions (between two Commits), so that this Commit is refused and the previously committed save is unchanged, it is called once per refused transaction;
-
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1815,6 +1815,39 @@
- // Values queued by the vibration graph (VibrationNode::Update) reach it from the sdk's internal FlushEnqueuedVibrationValues through the PLT, into the hid service proxy (sm abort). Metroid Dread
- // sets handles on its VibrationTargets even when the host reports 0 devices, so values get queued; return success and the flush clears its count as usual
+@@ -1,1 +1,31
  HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
-+
 + 
 +// Darksiders II native touch-camera deltas. The guest camera update consumes
 +// these on the game thread and adjusts its yaw/pitch fields directly.
@@ -56,16 +49,10 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 +    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
 +    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
 +    if (dx == 0.f && dy == 0.f) return;
-+
-+    // Normalized viewport movement to radians; a half-screen swipe is ~75 degrees.
 +    float *angles = (float *)((char *)state + 0xA0);
 +    angles[0] += dx * 2.6f;
 +    angles[1] -= dy * 2.6f;
 +}
- // Mouse / keyboard: not connected
- HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
- HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
-
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
@@ -95,7 +82,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
  }
  
  static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
-@@ -890,7 +893,35 @@
+@@ -890,7 +893,36 @@
  // While an offline HTML page is shown over the picture (web_apple.m front_web_touch), a touch no control would take goes to the page instead of the game's touch screen:
  // the gamepad lets it through. The same tests as touchesBegan
  int front_web_touch(void);
@@ -117,6 +104,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 +    _cameraTouchLast = q;
 +}
 +- (void)cameraTouchDown:(UITouch *)t at:(CGPoint)p {
++    [self hideHint];
 +    if (_cameraTouchActive) {
 +        [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
 +        return;
@@ -131,7 +119,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
      if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
      if (_tap) return NO;
      if (dm_pad_hit(self.geo, _full, _layout.separated, _tap, !_stick[0], p).kind != DM_PAD_HIT_NONE) return YES;   // the geometry touchesBegan hits with (DmPadGeometry.h)
-@@ -908,11 +939,21 @@
+@@ -908,11 +940,21 @@
      BOOL game = NO;
      if (_menuMode == DmMenuModeFade) [self showMenu];
      for (UITouch *t in ts) {
@@ -155,7 +143,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
          if (_tap) { game |= [self gameBegin:t]; continue; }
          int kind = hit.kind == DM_PAD_HIT_FACE ? C_FACE : hit.kind == DM_PAD_HIT_DPAD ? C_DPAD : hit.kind == DM_PAD_HIT_STICK ? C_STICK : C_NONE, idx = 0;
          if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
-@@ -932,6 +973,13 @@
+@@ -932,6 +974,13 @@
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
              if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
                  if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
@@ -169,7 +157,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
          else if (c == C_GAME) game = YES;
      }
      if (game) [self pushGame];
-@@ -941,6 +989,7 @@
+@@ -941,6 +990,7 @@
      BOOL game = NO;
      for (UITouch *t in ts) {
          uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
@@ -177,7 +165,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
          [_owner removeObjectForKey:t]; [_faceOf removeObjectForKey:t]; for (int i = 0; i < 2; i++) if (t == _stick[i]) _stick[i] = nil;
      }
-@@ -949,7 +998,7 @@
+@@ -949,7 +999,7 @@
  }
  - (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }
  - (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:NO]; }
@@ -186,61 +174,105 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
  
  // ---- Shapes ----
  static CGPathRef circlePath(CGPoint c, CGFloat r) { return CGPathCreateWithEllipseInRect(CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r), NULL); }
+@@ -1035,6 +1085,7 @@
+ // empty turns it off; without it the words are English.
+ static BOOL g_hintShown;   // once per launch
+ - (void)placeHint {
++    if ([self usesNativeCameraTouch]) { if (!_hint.hidden) [self hideHint]; return; }
+     if (g_hintShown && _hint.hidden) return;
+     if (!_full || _tap || _padOff || !_hintWords.length || CGRectIsEmpty(self.bounds)) { if (!_hint.hidden) [self hideHint]; return; }
+     CGFloat u = self.u, fs = fmin(fmax(15 * u, 13), 20);
 diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
 --- a/dm/ios/tools/build_ipa.sh
 +++ b/dm/ios/tools/build_ipa.sh
-@@ -345,3 +345,6 @@
+@@ -1,3 +1,6 @@
    BUILT=$DD/Build/Products/Release-iphoneos/$FW_NAME.framework
    [ -f "$BUILT/$FW_NAME" ] || die "no built framework $BUILT"
 +  if [ "$GAME" = "010071800BA98000" ]; then
 +    "${DM_PYTHON:-python3}" "$DM/ios/tools/patch_ds2_camera.py" "$BUILT/$FW_NAME" "$PATCHED/main.fixups.tsv" "$GAME" || die "Darksiders II native camera touch patch"
 +  fi
    OUTFW=$FRAMEWORK_ONLY/$FW_NAME.framework; mkdir -p "$OUTFW"
-
 diff --git a/dm/ios/project-framework.yml b/dm/ios/project-framework.yml
 --- a/dm/ios/project-framework.yml
 +++ b/dm/ios/project-framework.yml
-@@ -152,6 +152,7 @@
-         compilerFlags: "-Dmain=dm_main"
-       - path: framework/DmGameMarker.m
+@@ -1,1 +1,2 @@
        - path: framework/ShellGlue.m
 +      - path: framework/CameraTouchHook.S
-       - path: Sources/front_ios.m
-       - path: Sources/DmGamepad.m
-       - path: Sources/GameMenu.swift
-@@ -190,7 +191,7 @@
-       SWIFT_VERSION: "5.0"
-       OTHER_SWIFT_FLAGS: $(inherited) -import-objc-header $(SRCROOT)/Sources/DmGameMenu.h
-       OTHER_CFLAGS: $(inherited) -mcpu=apple-a18
-+      OTHER_LDFLAGS: $(inherited) -framework UIKit -framework UserNotifications -Wl,-exported_symbol,_dm_camera_touch_hook_x20
--      OTHER_LDFLAGS: $(inherited) -framework UIKit -framework UserNotifications
-       CLANG_ENABLE_OBJC_ARC: YES
-       DEBUG_INFORMATION_FORMAT: dwarf
-       GCC_WARN_INHIBIT_ALL_WARNINGS: YES
-
+diff --git a/dm/ios/tools/gen_objc_namespace.py b/dm/ios/tools/gen_objc_namespace.py
+--- a/dm/ios/tools/gen_objc_namespace.py
++++ b/dm/ios/tools/gen_objc_namespace.py
+@@ -256,9 +256,11 @@
+     return result
+ 
+ 
++def collect_exported_symbols(dm_ios_dir: Path | None = None, game_id: str | None = None) -> list[str]:
+-def collect_exported_symbols(dm_ios_dir: Path | None = None) -> list[str]:
+     """Return Mach-O symbols (with leading underscore) that DmShellGame must export for dlsym."""
+     names: list[str] = list(BASE_GLUE_SYMBOLS)
++    if game_id == "010071800BA98000":
++        names.append("dm_camera_touch_hook_x20")
+     if dm_ios_dir is not None:
+         bootstrap_h = dm_ios_dir / 'Sources' / 'FrameworkBootstrap.h'
+         if bootstrap_h.is_file():
+@@ -370,7 +372,7 @@
+     if args.header is not None:
+         write_if_changed(args.header, render_namespace_header(ns_tag, classes))
+     if args.exports is not None:
++        symbols = collect_exported_symbols(dm_ios_dir, args.game)
+-        symbols = collect_exported_symbols(dm_ios_dir)
+         write_if_changed(args.exports, render_exported_symbols(symbols))
+     if args.print_tag:
+         print(ns_tag)
 diff --git a/dm/ios/framework/CameraTouchHook.S b/dm/ios/framework/CameraTouchHook.S
 new file mode 100644
 --- /dev/null
 +++ b/dm/ios/framework/CameraTouchHook.S
-@@ -1,1 +1,17 @@
-+// The guest camera update enters with x20 = TargetCameraState*.
-+// Replay the replaced ldr x0, [x0, #0x30] after consuming touch deltas.
+@@ -0,0 +1,34 @@
++// Guest TargetCameraState::Update enters with x20 = TargetCameraState*.
++// Preserve caller-saved state around the host delta consumer, then replay
++// the original ldr x0, [x0, #0x30] instruction.
 +.section __TEXT,__text,regular,pure_instructions
 +.globl _dm_camera_touch_hook_x20
 +.p2align 2
 +_dm_camera_touch_hook_x20:
-+    stp x16, x30, [sp, #-48]!
-+    str x1, [sp, #16]
-+    str q0, [sp, #32]
++    sub sp, sp, #288
++    stp x1, x2, [sp, #0]
++    stp x3, x4, [sp, #16]
++    stp x5, x6, [sp, #32]
++    stp x7, x8, [sp, #48]
++    stp x9, x10, [sp, #64]
++    stp x11, x12, [sp, #80]
++    stp x13, x14, [sp, #96]
++    stp x15, x16, [sp, #112]
++    stp x17, x18, [sp, #128]
++    str x30, [sp, #144]
++    mrs x16, nzcv
++    str x16, [sp, #152]
++    stp q0, q1, [sp, #160]
++    stp q2, q3, [sp, #192]
++    stp q4, q5, [sp, #224]
++    stp q6, q7, [sp, #256]
 +    mov x0, x20
 +    bl _dm_camera_touch_apply
-+    ldr q0, [sp, #32]
-+    ldr x1, [sp, #16]
++    ldp q6, q7, [sp, #256]
++    ldp q4, q5, [sp, #224]
++    ldp q2, q3, [sp, #192]
++    ldp q0, q1, [sp, #160]
++    ldr x17, [sp, #152]
++    msr nzcv, x17
++    ldr x30, [sp, #144]
++    ldp x17, x18, [sp, #128]
++    ldp x15, x16, [sp, #112]
++    ldp x13, x14, [sp, #96]
++    ldp x11, x12, [sp, #80]
++    ldp x9, x10, [sp, #64]
++    ldp x7, x8, [sp, #48]
++    ldp x5, x6, [sp, #32]
++    ldp x3, x4, [sp, #16]
++    ldp x1, x2, [sp, #0]
++    add sp, sp, #288
 +    ldr x0, [x20, #0x30]
-+    ldp x16, x30, [sp], #48
 +    ret
- 
-
 diff --git a/dm/ios/tools/patch_ds2_camera.py b/dm/ios/tools/patch_ds2_camera.py
 new file mode 100644
 --- /dev/null
@@ -407,5 +439,7 @@ new file mode 100644
 +        raise SystemExit(f"DS2 camera patch failed: {error}")
 +
 
+-- 
+2.45.2
 -- 
 2.45.2
