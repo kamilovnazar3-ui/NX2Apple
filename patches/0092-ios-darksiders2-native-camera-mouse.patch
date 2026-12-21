@@ -128,7 +128,7 @@ index d44dd674..00000000 100644
 +                  DM_HOST_MOUSE_FLAG_ABS);
 +    _cameraMouseActive = NO;
 +}
-@@ -648,8 +681,9 @@ - (BOOL)controlAt:(CGPoint)p {
+@@ -648,7 +681,8 @@ - (BOOL)controlAt:(CGPoint)p {
 +    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
      if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
      if (_tap) return NO;
