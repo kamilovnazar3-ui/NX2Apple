@@ -20,7 +20,7 @@ diff --git a/dm/host/front.h b/dm/host/front.h
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1819,1 +1819,38 @@
+@@ -1819,1 +1819,42 @@
  HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 +
 +// Darksiders II's right-side touch region feeds relative deltas to its native camera.
@@ -203,7 +203,7 @@ diff --git a/dm/games/010071800BA98000/patches.py b/dm/games/010071800BA98000/pa
 new file mode 100644
 --- /dev/null
 +++ b/dm/games/010071800BA98000/patches.py
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,7 @@
 +# Darksiders II Deathinitive Edition, build ID from the supplied IPA's main.fixups.tsv.
 +# Gate the camera update before its original ldr x0, [x0, #0x30] instruction.
 +OBS = {
