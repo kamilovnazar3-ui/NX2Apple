@@ -167,34 +167,32 @@ index d44dd674..0000000 100644
 +            } else [self cameraTouchMoveTo:p];
 +        }
          else if (c == C_GAME) game = YES;
-@@ -949,2 +988,3 @@
+@@ -949,2 +988,6 @@
          uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
-+        if ((v & 0xff) == C_CAMERA) { [self cameraTouchEnd]; if (!ended) dm_camera_touch_clear(); }
++        if ((v & 0xff) == C_CAMERA) {
++            if (ended) [self cameraTouchMoveTo:[t locationInView:self]];
++            else dm_camera_touch_clear();
++            [self cameraTouchEnd];
++        }
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
-@@ -989,1 +1029,1 @@
--- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
-+- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraTouchEnd]; dm_camera_touch_clear(); if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
-@@ -1072,2 +1113,3 @@
- - (void)placeHint {
-+    if ([self usesNativeCameraTouch]) { if (!_hint.hidden) [self hideHint]; return; }
-     if (g_hintShown && _hint.hidden) return;
-
-
 diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
 index 12fc7c8b..0000000 100755
 --- a/dm/ios/tools/build_ipa.sh
 +++ b/dm/ios/tools/build_ipa.sh
-@@ -204,1 +204,11 @@
+@@ -204,1 +204,13 @@
  # The shader libraries go into the archive as DmIOS.app/msl/<folder>, or an NVN game's as the file DmIOS.app/msl/<folder>.img (main.m sets DM_MSL_DIR to msl)
++mkdir -p Gen/dm || die "mkdir Gen/dm for Darksiders II camera flag"
++if [ -f Gen/dm/env.txt ]; then
++  sed '/^DM_DS2_CAMERA_TOUCH=/d' Gen/dm/env.txt > Gen/dm/env.txt.tmp || die "filter Darksiders II camera flag"
++  mv Gen/dm/env.txt.tmp Gen/dm/env.txt || die "install filtered environment"
++fi
 +if [ "$GAME" = "010071800BA98000" ]; then
-+  mkdir -p Gen/dm || die "mkdir Gen/dm for Darksiders II camera flag"
-+  if [ -f Gen/dm/env.txt ]; then sed '/^DM_DS2_CAMERA_TOUCH=/d' Gen/dm/env.txt > Gen/dm/env.txt.tmp || die "filter Darksiders II camera flag"; else : > Gen/dm/env.txt.tmp; fi
++  [ -f Gen/dm/env.txt ] || : > Gen/dm/env.txt
 +  if grep -q '^# BUILD_ID[[:space:]]*173e2edea9e5d9408b125f2cb3436422$' "$PATCHED/main.fixups.tsv"; then
-+    printf '%s\n' 'DM_DS2_CAMERA_TOUCH=1' >> Gen/dm/env.txt.tmp || die "write Darksiders II camera flag"
++    printf '%s\n' 'DM_DS2_CAMERA_TOUCH=1' >> Gen/dm/env.txt || die "write Darksiders II camera flag"
 +  else
 +    t "Darksiders II native camera touch disabled: unsupported main build ID"
 +  fi
-+  mv Gen/dm/env.txt.tmp Gen/dm/env.txt || die "install Darksiders II camera flag"
 +fi
 diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
 index 62ab0ef..0000000 100644
