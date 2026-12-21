@@ -116,9 +116,13 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 index 00000000..00000000 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
-@@ -40,1 +40,1 @@
+@@ -40,1 +40,5 @@
 -enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
 +enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_MOUSE };   // C_MOUSE: native HID mouse gesture
++@@ -267,2 +267,3 @@
++    UITouch *_game[16];                            // touches on the game's touch screen by finger slot
+++    CGPoint _cameraMouseLast; BOOL _cameraMouseActive; // independent relative HID camera gesture
++ }
 @@ -349,1 +349,2 @@
 -        _full = l == 1; _tap = l == 2;
 +        _full = l == 1; _tap = l == 2;
@@ -144,10 +148,9 @@ index 00000000..00000000 100644
 +    _cameraMouseLast = q;
 +}
 +- (void)cameraMouseEnd { _cameraMouseActive = NO; }
-@@ -648,2 +670,3 @@ - (BOOL)controlAt:(CGPoint)p {
-     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
--    if (_tap) return NO;
+@@ -648,1 +670,3 @@ - (BOOL)controlAt:(CGPoint)p {
 +    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
+     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
 +    if (_tap) return NO;
 @@ -665,2 +688,7 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
 -        if (_padOff) { game |= [self gameBegin:t]; continue; }
