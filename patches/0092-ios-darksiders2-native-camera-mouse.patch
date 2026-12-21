@@ -197,10 +197,11 @@ index d89e00d921a4a8e518f9ff95a9b8a54df36b32c7..00000000 100644
 +            }
 +            game |= [self gameBegin:t]; continue;
 +        }
-@@ -680,1 +717,2 @@
+@@ -680,1 +717,3 @@
 -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
-+        if (kind == C_NONE && [self usesNativeCameraMouse] && !_cameraMouseActive && [self inCameraMouseArea:p]) kind = C_MOUSE;
-+        else if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
++        if (kind == C_NONE && [self usesNativeCameraMouse] && [self inCameraMouseArea:p]) {
++            if (!_cameraMouseActive) kind = C_MOUSE;  // never fall back to a virtual right stick in this title
++        } else if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
 @@ -684,1 +722,2 @@
 +        else if (kind == C_MOUSE) { [_owner setObject:@(C_MOUSE) forKey:t]; [self cameraMouseBeginAt:p]; }
          else game |= [self gameBegin:t];
