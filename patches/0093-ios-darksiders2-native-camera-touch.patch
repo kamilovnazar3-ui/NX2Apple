@@ -1,0 +1,421 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ChatGPT <noreply@openai.com>
+Date: Mon, 21 Dec 2026 06:42:00 +0000
+Subject: [PATCH] ios: add native Darksiders II camera touch
+
+Issue: Route right-side touch drags into TargetCameraState yaw/pitch directly.
+A title-specific post-link patch calls the host hook from the guest camera
+update, without emulating the virtual right stick or changing physical pads.
+
+---
+diff --git a/dm/host/front.h b/dm/host/front.h
+--- a/dm/host/front.h
++++ b/dm/host/front.h
+@@ -99,6 +99,9 @@
+ typedef struct { uint32_t id; float x, y; } dm_touch;
+ void dm_touch_set(const dm_touch *t, int n);
+ void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; hle_hid.c): as dm_touch_set, but never recorded by DM_REC
++void dm_camera_touch_push(float dx, float dy);
++void dm_camera_touch_clear(void);
++void dm_camera_touch_apply(void *state);
+ 
+ // Save not written (called by the host's hle_fs.c; the iOS front end provides a strong implementation of the same name that shows the native prompt "Not enough storage. Progress was not saved"; the default weak implementation only logs).
+ // Timing: when a save write fails (disk full etc.) within one of the game's save transactions (between two Commits), so that this Commit is refused and the previously committed save is unchanged, it is called once per refused transaction;
+
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -1815,6 +1815,39 @@
+ // Values queued by the vibration graph (VibrationNode::Update) reach it from the sdk's internal FlushEnqueuedVibrationValues through the PLT, into the hid service proxy (sm abort). Metroid Dread
+ // sets handles on its VibrationTargets even when the host reports 0 devices, so values get queued; return success and the flush clears its count as usual
+ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
++
++ 
++// Darksiders II native touch-camera deltas. The guest camera update consumes
++// these on the game thread and adjusts its yaw/pitch fields directly.
++static pthread_mutex_t g_ds2_camera_touch_mu = PTHREAD_MUTEX_INITIALIZER;
++static float g_ds2_camera_touch_dx, g_ds2_camera_touch_dy;
++
++void dm_camera_touch_push(float dx, float dy) {
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    g_ds2_camera_touch_dx += dx;
++    g_ds2_camera_touch_dy += dy;
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++}
++void dm_camera_touch_clear(void) {
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++}
++void dm_camera_touch_apply(void *state) {
++    if (!state) return;
++    float dx, dy;
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    dx = g_ds2_camera_touch_dx;
++    dy = g_ds2_camera_touch_dy;
++    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++    if (dx == 0.f && dy == 0.f) return;
++
++    // Normalized viewport movement to radians; a half-screen swipe is ~75 degrees.
++    float *angles = (float *)((char *)state + 0xA0);
++    angles[0] += dx * 2.6f;
++    angles[1] -= dy * 2.6f;
++}
+ // Mouse / keyboard: not connected
+ HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
+ HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
+
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -22,6 +22,7 @@
+ #import <CoreText/CoreText.h>
+ #include <pthread.h>
+ #include "dm.h"
++#include <string.h>
+ #include "dm_input.h"
+ #include "stick_deadzone.h"
+ #include "front.h"
+@@ -38,7 +39,7 @@
+ #import "DmGameMenu.h"
+ 
+ enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN, B_N };
++enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_CAMERA, C_CAMERA_IGNORE };   // touch ownership; C_CAMERA adjusts Darksiders II camera directly
+-enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
+ 
+ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+ static uint64_t g_touch_btn, g_shake_btn, g_kbd_btn;
+@@ -264,7 +265,9 @@
+     GCKeyboard *_keyboard;                         // coalesced physical keyboard (GameController)
+     NSHashTable<id> *_textEditing;                 // active UITextField / UITextView editors; weak so a deallocated field never sticks editing on
+     DmLayout _layout;
++    UITouch *_game[16];
++    CGPoint _cameraTouchLast;
++    BOOL _cameraTouchActive;                            // touches on the game's touch screen by finger slot
+-    UITouch *_game[16];                            // touches on the game's touch screen by finger slot
+ }
+ 
+ static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
+@@ -637,6 +640,33 @@
+     }
+     dm_touch_set(t, n);
+ }
++- (BOOL)usesNativeCameraTouch { return !strcmp(DM_GAME_ID, "010071800BA98000"); }
++- (BOOL)inCameraTouchArea:(CGPoint)p {
++    CGRect b = _layout.game;
++    return b.size.width > 0 && b.size.height > 0 &&
++           CGRectContainsPoint(b, p) && p.x >= CGRectGetMidX(b);
++}
++- (void)cameraTouchBeginAt:(CGPoint)p {
++    _cameraTouchLast = dm_game_touch_point(_layout.game, p);
++    _cameraTouchActive = YES;
++}
++- (void)cameraTouchMoveTo:(CGPoint)p {
++    if (!_cameraTouchActive) return;
++    CGPoint q = dm_game_touch_point(_layout.game, p);
++    dm_camera_touch_push((float)(q.x - _cameraTouchLast.x),
++                         (float)(q.y - _cameraTouchLast.y));
++    _cameraTouchLast = q;
++}
++- (void)cameraTouchDown:(UITouch *)t at:(CGPoint)p {
++    if (_cameraTouchActive) {
++        [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
++        return;
++    }
++    [_owner setObject:@(C_CAMERA) forKey:t];
++    [self cameraTouchBeginAt:p];
++}
++- (void)cameraTouchEnd { _cameraTouchActive = NO; }
++
+ - (BOOL)gameBegin:(UITouch *)t {
+     if (!dm_game_touch_begins(_layout, [t locationInView:self])) return NO;
+     for (int i = 0; i < 16; i++) if (!_game[i]) { _game[i] = t; [_owner setObject:@(C_GAME | (uint64_t)i << 8) forKey:t]; return YES; }
+@@ -646,6 +676,7 @@
+ // the gamepad lets it through. The same tests as touchesBegan
+ int front_web_touch(void);
+ - (BOOL)controlAt:(CGPoint)p {
++    if ([self usesNativeCameraTouch] && [self inCameraTouchArea:p]) return YES;
+     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
+     if (_tap) return NO;
+     if ([self btnAt:p] >= 0) return YES;
+@@ -666,11 +697,22 @@
+     BOOL game = NO;
+     if (_menuMode == DmMenuModeFade) [self showMenu];
+     for (UITouch *t in ts) {
+-        if (_padOff) { game |= [self gameBegin:t]; continue; }
+         CGPoint p = [t locationInView:self];
++        BOOL cameraArea = [self usesNativeCameraTouch] && [self inCameraTouchArea:p];
++        if (_padOff) {
++            if (cameraArea) [self cameraTouchDown:t at:p];
++            else game |= [self gameBegin:t];
++            continue;
++        }
++        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) {
++            if (cameraArea) [self cameraTouchDown:t at:p];
++            else game |= [self gameBegin:t];
++            continue;
++        }
+-        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
+         int hit = _tap ? -1 : [self btnAt:p];   // the menu button took its own touches (menuTakes)
+         if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
++        BOOL faceHit = dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1;
++        if (cameraArea && !faceHit) { [self cameraTouchDown:t at:p]; continue; }
+         if (_tap) { game |= [self gameBegin:t]; continue; }
+         // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
+         CGFloat best = 1; int kind = C_NONE, idx = 0;
+@@ -694,6 +736,13 @@
+         else if (c == C_STICK) { _stickNow[v >> 8] = p;
+             if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
+                 if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
++        else if (c == C_CAMERA) {
++            NSArray<UITouch *> *samples = [e coalescedTouchesForTouch:t];
++            if (samples.count) {
++                for (UITouch *sample in samples)
++                    [self cameraTouchMoveTo:[sample locationInView:self]];
++            } else [self cameraTouchMoveTo:p];
++        }
+         else if (c == C_GAME) game = YES;
+     }
+     if (game) [self pushGame];
+@@ -703,6 +752,7 @@
+     BOOL game = NO;
+     for (UITouch *t in ts) {
+         uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
++        if ((v & 0xff) == C_CAMERA) [self cameraTouchEnd];
+         if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
+         [_owner removeObjectForKey:t]; [_faceOf removeObjectForKey:t]; for (int i = 0; i < 2; i++) if (t == _stick[i]) _stick[i] = nil;
+     }
+@@ -711,7 +761,7 @@
+ }
+ - (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }
+ - (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:NO]; }
++- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraTouchEnd]; dm_camera_touch_clear(); [self pushGame]; [self recompute]; }
+-- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
+ 
+ // ---- Shapes ----
+ static CGPathRef circlePath(CGPoint c, CGFloat r) { return CGPathCreateWithEllipseInRect(CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r), NULL); }
+
+diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
+--- a/dm/ios/tools/build_ipa.sh
++++ b/dm/ios/tools/build_ipa.sh
+@@ -345,3 +345,6 @@
+   BUILT=$DD/Build/Products/Release-iphoneos/$FW_NAME.framework
+   [ -f "$BUILT/$FW_NAME" ] || die "no built framework $BUILT"
++  if [ "$GAME" = "010071800BA98000" ]; then
++    "${DM_PYTHON:-python3}" "$DM/ios/tools/patch_ds2_camera.py" "$BUILT/$FW_NAME" "$PATCHED/main.fixups.tsv" "$GAME" || die "Darksiders II native camera touch patch"
++  fi
+   OUTFW=$FRAMEWORK_ONLY/$FW_NAME.framework; mkdir -p "$OUTFW"
+
+diff --git a/dm/ios/project-framework.yml b/dm/ios/project-framework.yml
+--- a/dm/ios/project-framework.yml
++++ b/dm/ios/project-framework.yml
+@@ -152,6 +152,7 @@
+         compilerFlags: "-Dmain=dm_main"
+       - path: framework/DmGameMarker.m
+       - path: framework/ShellGlue.m
++      - path: framework/CameraTouchHook.S
+       - path: Sources/front_ios.m
+       - path: Sources/DmGamepad.m
+       - path: Sources/GameMenu.swift
+@@ -190,7 +191,7 @@
+       SWIFT_VERSION: "5.0"
+       OTHER_SWIFT_FLAGS: $(inherited) -import-objc-header $(SRCROOT)/Sources/DmGameMenu.h
+       OTHER_CFLAGS: $(inherited) -mcpu=apple-a18
++      OTHER_LDFLAGS: $(inherited) -framework UIKit -framework UserNotifications -Wl,-exported_symbol,_dm_camera_touch_hook_x20
+-      OTHER_LDFLAGS: $(inherited) -framework UIKit -framework UserNotifications
+       CLANG_ENABLE_OBJC_ARC: YES
+       DEBUG_INFORMATION_FORMAT: dwarf
+       GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+
+diff --git a/dm/ios/framework/CameraTouchHook.S b/dm/ios/framework/CameraTouchHook.S
+new file mode 100644
+--- /dev/null
++++ b/dm/ios/framework/CameraTouchHook.S
+@@ -1,1 +1,17 @@
++// The guest camera update enters with x20 = TargetCameraState*.
++// Replay the replaced ldr x0, [x0, #0x30] after consuming touch deltas.
++.section __TEXT,__text,regular,pure_instructions
++.globl _dm_camera_touch_hook_x20
++.p2align 2
++_dm_camera_touch_hook_x20:
++    stp x16, x30, [sp, #-48]!
++    str x1, [sp, #16]
++    str q0, [sp, #32]
++    mov x0, x20
++    bl _dm_camera_touch_apply
++    ldr q0, [sp, #32]
++    ldr x1, [sp, #16]
++    ldr x0, [x20, #0x30]
++    ldp x16, x30, [sp], #48
++    ret
+ 
+
+diff --git a/dm/ios/tools/patch_ds2_camera.py b/dm/ios/tools/patch_ds2_camera.py
+new file mode 100644
+--- /dev/null
++++ b/dm/ios/tools/patch_ds2_camera.py
+@@ -1,1 +1,160 @@
++#!/usr/bin/env python3
++"""Patch Darksiders II's guest camera update to call the host touch hook."""
++import argparse
++import os
++import re
++import stat
++import struct
++import subprocess
++import tempfile
++from pathlib import Path
+ 
++TITLE_ID = "010071800BA98000"
++LC_SEGMENT_64 = 0x19
++MH_MAGIC_64 = 0xFEEDFACF
++CAMERA_FUNCTION = 0x108EDD0
++HOOK_SITE = 0x108EE04
++YAW_READ = 0x108F59C
++PITCH_READ = 0x108F788
++EXPECTED_TEXT_END = 0x2076060
++EXPECTED_MAIN_RX_END = 0x2078000
++EXPECTED_PROLOGUE = bytes.fromhex("ff 03 06 d1 ef 3b 0e 6d ed 33 0f 6d eb 2b 10 6d")
++EXPECTED_HOOK_INSTRUCTION = bytes.fromhex("00 18 40 f9")
++EXPECTED_YAW_INSTRUCTION = bytes.fromhex("86 a2 40 bd")
++EXPECTED_PITCH_INSTRUCTION = bytes.fromhex("82 a6 40 bd")
++HOOK_SYMBOL = "_dm_camera_touch_hook_x20"
++
++
++def parse_fixups(path):
++    values = {}
++    for line in Path(path).read_text(encoding="utf-8").splitlines():
++        match = re.match(r"\s*#\s*([A-Z_]+)\s+(0x[0-9a-fA-F]+)\s*$", line)
++        if match:
++            values[match.group(1)] = int(match.group(2), 16)
++    return values
++
++
++def find_main_section(data):
++    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
++        raise RuntimeError("expected a 64-bit little-endian Mach-O framework")
++    ncmds = struct.unpack_from("<I", data, 16)[0]
++    cursor = 32
++    for _ in range(ncmds):
++        if cursor + 8 > len(data):
++            raise RuntimeError("truncated Mach-O load command")
++        cmd, cmdsize = struct.unpack_from("<II", data, cursor)
++        if cmdsize < 8 or cursor + cmdsize > len(data):
++            raise RuntimeError("invalid Mach-O load-command size")
++        if cmd == LC_SEGMENT_64:
++            segment = data[cursor + 8:cursor + 24].split(b"\0", 1)[0].decode("ascii")
++            nsects = struct.unpack_from("<I", data, cursor + 64)[0]
++            section_cursor = cursor + 72
++            for _ in range(nsects):
++                if section_cursor + 80 > cursor + cmdsize:
++                    raise RuntimeError("truncated Mach-O section table")
++                sectname = data[section_cursor:section_cursor + 16].split(b"\0", 1)[0].decode("ascii")
++                segname = data[section_cursor + 16:section_cursor + 32].split(b"\0", 1)[0].decode("ascii")
++                addr, size = struct.unpack_from("<QQ", data, section_cursor + 32)
++                fileoff = struct.unpack_from("<I", data, section_cursor + 48)[0]
++                if segment == "__TEXT" and segname == "__TEXT" and sectname == "__dmmainx0":
++                    return addr, size, fileoff
++                section_cursor += 80
++        cursor += cmdsize
++    raise RuntimeError("missing __TEXT,__dmmainx0 section")
++
++
++def find_hook_address(binary):
++    output = subprocess.check_output(["nm", "-gU", str(binary)], text=True, stderr=subprocess.STDOUT)
++    matches = []
++    for line in output.splitlines():
++        fields = line.split()
++        if len(fields) >= 3 and fields[-1] == HOOK_SYMBOL:
++            try:
++                matches.append(int(fields[0], 16))
++            except ValueError:
++                pass
++    if len(matches) != 1:
++        raise RuntimeError(f"expected one exported {HOOK_SYMBOL}, found {len(matches)}")
++    return matches[0]
++
++
++def branch_link(site, target):
++    delta = target - site
++    if delta & 3:
++        raise RuntimeError("hook target is not 4-byte aligned")
++    if delta < -(1 << 27) or delta >= (1 << 27):
++        raise RuntimeError(f"hook is outside AArch64 BL range: delta={delta:+#x}")
++    return 0x94000000 | ((delta >> 2) & 0x03FFFFFF)
++
++
++def decode_branch(site, instruction):
++    if instruction & 0xFC000000 != 0x94000000:
++        return None
++    imm26 = instruction & 0x03FFFFFF
++    if imm26 & (1 << 25):
++        imm26 -= 1 << 26
++    return site + (imm26 << 2)
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("binary", type=Path)
++    parser.add_argument("fixups", type=Path)
++    parser.add_argument("title_id")
++    parser.add_argument("--hook-address", type=lambda value: int(value, 0), help=argparse.SUPPRESS)
++    args = parser.parse_args()
++    if args.title_id != TITLE_ID:
++        raise RuntimeError(f"refusing title {args.title_id}; expected {TITLE_ID}")
++    fixups = parse_fixups(args.fixups)
++    if fixups.get("TEXT_END") != EXPECTED_TEXT_END or fixups.get("MAIN_RX_END") != EXPECTED_MAIN_RX_END:
++        raise RuntimeError("main.fixups.tsv does not match the verified Darksiders II build")
++    data = bytearray(args.binary.read_bytes())
++    section_addr, section_size, section_fileoff = find_main_section(data)
++    if section_size != EXPECTED_MAIN_RX_END:
++        raise RuntimeError(f"unexpected main section size: {section_size:#x}")
++    if CAMERA_FUNCTION + len(EXPECTED_PROLOGUE) > fixups["TEXT_END"] or HOOK_SITE + 4 > fixups["TEXT_END"]:
++        raise RuntimeError("camera hook location lies outside the main text")
++
++    def verify(relative, expected, description):
++        offset = section_fileoff + relative
++        if offset < 0 or offset + len(expected) > len(data):
++            raise RuntimeError(f"{description}: file offset out of range")
++        if bytes(data[offset:offset + len(expected)]) != expected:
++            raise RuntimeError(f"{description}: code signature mismatch at {relative:#x}")
++        return offset
++
++    verify(CAMERA_FUNCTION, EXPECTED_PROLOGUE, "camera update prologue")
++    hook_offset = section_fileoff + HOOK_SITE
++    verify(YAW_READ, EXPECTED_YAW_INSTRUCTION, "camera yaw field")
++    verify(PITCH_READ, EXPECTED_PITCH_INSTRUCTION, "camera pitch field")
++    hook_addr = args.hook_address if args.hook_address is not None else find_hook_address(args.binary)
++    site_addr = section_addr + HOOK_SITE
++    branch = branch_link(site_addr, hook_addr)
++    current = struct.unpack_from("<I", data, hook_offset)[0]
++    if current == branch or decode_branch(site_addr, current) == hook_addr:
++        print(f"already patched: site={site_addr:#x} hook={hook_addr:#x}")
++        return
++    if current != struct.unpack("<I", EXPECTED_HOOK_INSTRUCTION)[0]:
++        raise RuntimeError(f"unexpected hook-site instruction: {current:#010x}")
++    struct.pack_into("<I", data, hook_offset, branch)
++    mode = stat.S_IMODE(args.binary.stat().st_mode)
++    fd, temporary = tempfile.mkstemp(prefix=args.binary.name + ".", dir=str(args.binary.parent))
++    try:
++        with os.fdopen(fd, "wb") as stream:
++            stream.write(data)
++        os.chmod(temporary, mode)
++        os.replace(temporary, args.binary)
++    finally:
++        if os.path.exists(temporary):
++            os.unlink(temporary)
++    if decode_branch(site_addr, branch) != hook_addr:
++        raise RuntimeError("BL encoding verification failed")
++    print(f"patched DS2 camera touch: site={site_addr:#x} hook={hook_addr:#x}")
++
++
++if __name__ == "__main__":
++    try:
++        main()
++    except Exception as error:
++        raise SystemExit(f"DS2 camera patch failed: {error}")
++
+
+-- 
+2.45.2
