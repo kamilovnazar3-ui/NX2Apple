@@ -1,155 +1,155 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChatGPT <noreply@openai.com>
-Date: Mon, 21 Dec 2026 04:50:00 +0000
-Subject: [PATCH] ios: feed Darksiders II camera swipes through Switch HID mouse
+Date: Mon, 21 Dec 2026 05:10:00 +0000
+Subject: [PATCH] ios: route Darksiders II camera swipes through HID mouse
 
 Upstream-Status: pending
-Reason: Darksiders II's legacy nn::hid MouseState API must receive relative touch deltas. Keep the gesture independent from virtual and physical gamepad sticks.
-Issue: none (user-requested Darksiders II native camera swipe)
+Reason: Darksiders II imports the legacy nn::hid MouseState API. Feed right-side
+touch movement as relative mouse deltas, independently of virtual/physical
+gamepad axes. Keep the HID mouse disconnected for every other title.
 ---
- dm/host/hle_hid.c          | 70 ++++++++++++++++++++++++++++++++---
- dm/ios/Sources/DmGamepad.m | 66 ++++++++++++++++++++++++++++++---
- 2 files changed, 126 insertions(+), 10 deletions(-)
+ dm/host/front.h              |  4 ++
+ dm/host/hle_hid.c             | 72 +++++++++++++++++++++++++++++++---
+ dm/ios/Sources/DmGamepad.m    | 57 +++++++++++++++++++++++++--
+ 3 files changed, 123 insertions(+), 10 deletions(-)
 
+diff --git a/dm/host/front.h b/dm/host/front.h
+index 00000000..00000000 100644
+--- a/dm/host/front.h
++++ b/dm/host/front.h
+@@ -96,4 +96,9 @@ typedef struct { uint32_t id; float x, y; } dm_touch;
+ void dm_touch_set(const dm_touch *t, int n);
+ void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; hle_hid.c): as dm_touch_set, but never recorded by DM_REC
++
++// Legacy Switch HID mouse (Darksiders II camera): x/y are normalized picture coordinates [0,1);
++// dx/dy are relative normalized deltas. Called by the iOS front end from its touch event thread.
++void dm_hid_mouse_enable(int enabled);
++void dm_hid_mouse_move(float x, float y, float dx, float dy);
+ 
+ // Save not written (called by the host's hle_fs.c; the iOS front end provides a strong implementation of the same name that shows the native prompt "Not enough storage. Progress was not saved"; the default weak implementation only logs).
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
-index f245fedc..00000000 100644
+index 00000000..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1818,7 +1818,69 @@ HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", "vibration: update one channel", void, h_hid_SendVib, const uint32_t *h, const dm_vibration *v) { vib_send(h, v, 1); }
- HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
+@@ -1818,5 +1818,58 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 -// Mouse / keyboard: not connected
 -HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
 -HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
-+// Darksiders II's legacy Switch HID mouse path. The iOS front end feeds relative deltas through dm_host_mouse;
-+// other games keep the existing disconnected behavior because they never enable this game-specific route.
++// Legacy Switch HID mouse used by Darksiders II's camera. Other titles leave it disabled.
 +typedef struct {
 +    int64_t sampling;
 +    int32_t x, y, dx, dy, wheel_x, wheel_y;
 +    uint32_t buttons, attributes;
 +} HidMouseState;
 +_Static_assert(sizeof(HidMouseState) == 0x28, "HidMouseState");
-+static _Atomic int g_mouse_initialized;
-+static int hid_mouse_for_game(void) { return !strcmp(DM_GAME_ID, "010071800BA98000"); }
-+static void hid_mouse_from_vm(HidMouseState *out, const NmouseState *in) {
-+    memset(out, 0, sizeof *out);
-+    out->sampling = in->sampling;
-+    out->x = in->x; out->y = in->y;
-+    out->dx = in->dx; out->dy = in->dy;
-+    out->wheel_x = in->wheel_x; out->wheel_y = in->wheel_y;
-+    out->buttons = in->buttons;
-+    out->attributes = 2u;   // HidMouseAttribute_IsConnected (bit 1)
-+}
-+static void hid_mouse_current(HidMouseState *out, int consume_delta) {
-+    memset(out, 0, sizeof *out);
-+    out->sampling = atomic_fetch_add(&g_sampling, 1) + 1;
-+    if (!hid_mouse_for_game() || !atomic_load(&g_mouse_initialized)) return;
-+    pthread_mutex_lock(&g_jcms_mu);
-+    out->x = (int32_t)lrintf(g_vm_n ? g_vm_pos[0] : 960.f);
-+    out->y = (int32_t)lrintf(g_vm_n ? g_vm_pos[1] : 540.f);
-+    out->dx = consume_delta ? g_vm_accum_dx : 0;
-+    out->dy = consume_delta ? g_vm_accum_dy : 0;
-+    out->buttons = g_vm_buttons;
-+    out->attributes = 2u;
-+    if (consume_delta) g_vm_accum_dx = g_vm_accum_dy = 0;
-+    pthread_mutex_unlock(&g_jcms_mu);
-+}
-+HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "Darksiders II: initialize the virtual HID mouse", void, h_hid_InitMouse, void) {
-+    if (hid_mouse_for_game()) atomic_store(&g_mouse_initialized, 1);
-+}
-+HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "Darksiders II: virtual HID mouse history", int, h_hid_MouseStates, void *out, int n) {
-+    if (!hid_mouse_for_game() || !atomic_load(&g_mouse_initialized) || !out || n <= 0) return 0;
-+    HidMouseState *states = out;
-+    pthread_mutex_lock(&g_jcms_mu);
-+    int count = (int)(g_vm_n < (int64_t)n ? g_vm_n : n);
-+    if (count > NMOUSE_RING) count = NMOUSE_RING;
-+    if (count == 0) {
-+        pthread_mutex_unlock(&g_jcms_mu);
-+        hid_mouse_current(&states[0], 0);
-+        return 1;
++#define HID_MOUSE_RING 16
++static pthread_mutex_t g_hid_mouse_mu = PTHREAD_MUTEX_INITIALIZER;
++static _Atomic int g_hid_mouse_enabled;
++static int64_t g_hid_mouse_n;
++static int32_t g_hid_mouse_x, g_hid_mouse_y, g_hid_mouse_pending_dx, g_hid_mouse_pending_dy;
++static HidMouseState g_hid_mouse_ring[HID_MOUSE_RING];
++
++void dm_hid_mouse_enable(int enabled) {
++    pthread_mutex_lock(&g_hid_mouse_mu);
++    atomic_store(&g_hid_mouse_enabled, !!enabled);
++    if (!enabled) {
++        g_hid_mouse_n = 0;
++        g_hid_mouse_x = g_hid_mouse_y = 0;
++        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
++        memset(g_hid_mouse_ring, 0, sizeof g_hid_mouse_ring);
 +    }
-+    for (int i = 0; i < count; i++) {
-+        const NmouseState *src = &g_vm_ring[(g_vm_n - 1 - i) % NMOUSE_RING];
-+        hid_mouse_from_vm(&states[i], src);
++    pthread_mutex_unlock(&g_hid_mouse_mu);
++}
++void dm_hid_mouse_move(float x, float y, float dx, float dy) {
++    if (!atomic_load(&g_hid_mouse_enabled)) return;
++    pthread_mutex_lock(&g_hid_mouse_mu);
++    g_hid_mouse_x = (int32_t)lrintf(x * 1280.f);
++    g_hid_mouse_y = (int32_t)lrintf(y * 720.f);
++    int32_t mx = (int32_t)lrintf(dx * 1280.f), my = (int32_t)lrintf(dy * 720.f);
++    g_hid_mouse_pending_dx += mx;
++    g_hid_mouse_pending_dy += my;
++    int64_t sample = ++g_hid_mouse_n;
++    g_hid_mouse_ring[(sample - 1) % HID_MOUSE_RING] =
++        (HidMouseState){sample, g_hid_mouse_x, g_hid_mouse_y, mx, my, 0, 0, 0, 2u};
++    pthread_mutex_unlock(&g_hid_mouse_mu);
++}
++HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "Darksiders II: initialize the virtual HID mouse", void, h_hid_InitMouse, void) {}
++HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "Darksiders II: virtual mouse history", int, h_hid_MouseStates, void *out, int n) {
++    if (!atomic_load(&g_hid_mouse_enabled) || !out || n <= 0) return 0;
++    pthread_mutex_lock(&g_hid_mouse_mu);
++    int count = (int)(g_hid_mouse_n < n ? g_hid_mouse_n : n);
++    if (count > HID_MOUSE_RING) count = HID_MOUSE_RING;
++    if (!count) {
++        HidMouseState state = {atomic_fetch_add(&g_sampling, 1) + 1, g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
++        memcpy(out, &state, sizeof state);
++        count = 1;
++    } else {
++        HidMouseState *states = out;
++        for (int i = 0; i < count; i++)
++            states[i] = g_hid_mouse_ring[(g_hid_mouse_n - 1 - i) % HID_MOUSE_RING];
 +    }
-+    pthread_mutex_unlock(&g_jcms_mu);
++    pthread_mutex_unlock(&g_hid_mouse_mu);
 +    return count;
-+}
-+HLE_FORCE("_ZN2nn3hid6detail15InitializeMouseEv", "Darksiders II: initialize the virtual HID mouse (detail entry)", void, h_hid_InitMouseDetail, void) {
-+    h_hid_InitMouse();
-+}
-+HLE_FORCE("_ZN2nn3hid6detail14GetMouseStatesEPiPNS0_10MouseStateEi", "Darksiders II: virtual HID mouse history (detail entry)", Result, h_hid_MouseStatesDetail, int *count, void *out, int n) {
-+    if (count) *count = h_hid_MouseStates(out, n);
-+    return RES_OK;
-+}
-+HLE_FORCE("_ZN2nn3hid6detail13GetMouseStateEPNS0_10MouseStateE", "Darksiders II: virtual HID mouse current state (detail entry)", Result, h_hid_MouseStateDetail, void *out) {
-+    if (out) hid_mouse_current((HidMouseState *)out, 1);
-+    return RES_OK;
 +}
  // SDK 20.5.3's MouseHandle overloads dispatch the ordinary mouse (GetMouseHandle returns 0) to the same operations.
  // The debug mouse has no samples on the host either. GetMouseHandle itself makes a value without HID IPC and runs in the SDK.
- HLE_FORCE("_ZN2nn3hid15InitializeMouseERKNS0_11MouseHandleE", "mouse initialization by handle", void, h_hid_InitMouseHandle, const uint32_t *handle) {
-@@ -1828,5 +1884,5 @@ HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEiRKNS0_11MouseHandleE",
+@@ -1828,5 +1896,16 @@ HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEiRKNS0_11MouseHandleE",
            void *out, int n, const uint32_t *handle) { (void)handle; return h_hid_MouseStates(out, n); }
- // Single state (13 Sentinels calls it every frame; without the hook the sdk aborts on its uninitialized mouse resource): MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}; attributes 0 = not connected
+-// Single state (13 Sentinels calls it every frame; without the hook the sdk aborts on its uninitialized mouse resource): MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}; attributes 0 = not connected
++// Single state: MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}.
  HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: not connected (MouseState 0x28 bytes zeroed)", void, h_hid_MouseState, void *s) {
 -    memset(s, 0, 0x28); ((int64_t *)s)[0] = atomic_fetch_add(&g_sampling, 1) + 1;
-+    if (s) hid_mouse_current((HidMouseState *)s, 1);
++    if (!s) return;
++    HidMouseState state = {0};
++    pthread_mutex_lock(&g_hid_mouse_mu);
++    state.sampling = atomic_fetch_add(&g_sampling, 1) + 1;
++    if (atomic_load(&g_hid_mouse_enabled)) {
++        state.x = g_hid_mouse_x; state.y = g_hid_mouse_y;
++        state.dx = g_hid_mouse_pending_dx; state.dy = g_hid_mouse_pending_dy;
++        state.attributes = 2u;  // MouseAttribute_IsConnected
++        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
++    }
++    pthread_mutex_unlock(&g_hid_mouse_mu);
++    memcpy(s, &state, sizeof state);
  }
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index d44dd674..00000000 100644
+index 00000000..00000000 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
-@@ -41,1 +41,1 @@
+@@ -40,1 +40,1 @@
 -enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
-+enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_MOUSE };   // C_MOUSE: relative HID mouse movement for Darksiders II camera
-@@ -349,2 +349,3 @@ @implementation DmGamepad {
-     UITouch *_game[16];                            // touches on the game's touch screen by finger slot
-     CGPoint _nmLast; BOOL _nmActive;              // virtual Switch 2 Nmouse state for unclaimed touches / pointer hover
-+    CGPoint _cameraMouseLast; BOOL _cameraMouseActive; // independent Darksiders II camera gesture
-@@ -452,2 +453,33 @@ - (CGPoint)stickCentre:(int)i { return i ? _rCentre : self.stickHome; }
++enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_MOUSE };   // C_MOUSE: native HID mouse gesture
+@@ -349,1 +349,2 @@
+-        _full = l == 1; _tap = l == 2;
++        _full = l == 1; _tap = l == 2;
++        if (!strcmp(DM_GAME_ID, "010071800BA98000")) dm_hid_mouse_enable(1);
+@@ -453,2 +454,20 @@ - (CGPoint)stickCentre:(int)i { return i ? _rCentre : self.stickHome; }
  - (CGFloat)stickR:(int)i { return (i ? K_RSTICK_R : K_STICK_R) * self.u; }
  - (BOOL)inRightArea:(CGPoint)p { CGRect b = _layout.controls; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
 +- (BOOL)usesNativeCameraMouse { return !strcmp(DM_GAME_ID, "010071800BA98000"); }
 +- (BOOL)inCameraMouseArea:(CGPoint)p {
-+    CGRect b = _layout.controls;
-+    if (b.size.width <= 0 || b.size.height <= 0) b = _layout.game;
-+    return !CGRectIsEmpty(b) && CGRectContainsPoint(b, p) && p.x >= CGRectGetMidX(b);
++    CGRect b = _layout.game;
++    return b.size.width > 0 && b.size.height > 0 && CGRectContainsPoint(b, p) && p.x >= CGRectGetMidX(b);
 +}
 +- (void)cameraMouseBeginAt:(CGPoint)p {
-+    CGRect b = _layout.game;
-+    if (b.size.width <= 0 || b.size.height <= 0) return;
-+    CGPoint q = dm_game_touch_point(b, p);
++    CGPoint q = dm_game_touch_point(_layout.game, p);
 +    _cameraMouseLast = q; _cameraMouseActive = YES;
-+    dm_host_mouse((float)q.x, (float)q.y, 0.f, 0.f, 0, 0, 0,
-+                  DM_HOST_MOUSE_FLAG_ABS | DM_HOST_MOUSE_FLAG_SURFACE);
++    dm_hid_mouse_move((float)q.x, (float)q.y, 0.f, 0.f);
 +}
 +- (void)cameraMouseMoveTo:(CGPoint)p {
 +    if (!_cameraMouseActive) return;
-+    CGRect b = _layout.game;
-+    if (b.size.width <= 0 || b.size.height <= 0) return;
-+    CGPoint q = dm_game_touch_point(b, p);
-+    float dx = (float)((q.x - _cameraMouseLast.x) * 1920.0);
-+    float dy = (float)((q.y - _cameraMouseLast.y) * 1080.0);
++    CGPoint q = dm_game_touch_point(_layout.game, p);
++    dm_hid_mouse_move((float)q.x, (float)q.y,
++                      (float)(q.x - _cameraMouseLast.x), (float)(q.y - _cameraMouseLast.y));
 +    _cameraMouseLast = q;
-+    dm_host_mouse((float)q.x, (float)q.y, dx, dy, 0, 0, 0,
-+                  DM_HOST_MOUSE_FLAG_ABS | DM_HOST_MOUSE_FLAG_REL | DM_HOST_MOUSE_FLAG_SURFACE);
 +}
-+- (void)cameraMouseEnd {
-+    if (!_cameraMouseActive) return;
-+    dm_host_mouse((float)_cameraMouseLast.x, (float)_cameraMouseLast.y, 0.f, 0.f, 0, 0, 0,
-+                  DM_HOST_MOUSE_FLAG_ABS);
-+    _cameraMouseActive = NO;
-+}
-@@ -648,7 +681,8 @@ - (BOOL)controlAt:(CGPoint)p {
-+    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
++- (void)cameraMouseEnd { _cameraMouseActive = NO; }
+@@ -648,2 +670,3 @@ - (BOOL)controlAt:(CGPoint)p {
      if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
-     if (_tap) return NO;
-     if ([self btnAt:p] >= 0) return YES;
-     if (dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1) return YES;
-     if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
-     if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
-     return _full && !_stick[1] && [self inRightArea:p];
-@@ -665,2 +699,7 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+-    if (_tap) return NO;
++    if ([self usesNativeCameraMouse] && [self inCameraMouseArea:p]) return YES;
++    if (_tap) return NO;
+@@ -665,2 +688,7 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
 -        if (_padOff) { game |= [self gameBegin:t]; continue; }
          CGPoint p = [t locationInView:self];
 +        if (_padOff) {
@@ -158,7 +158,7 @@ index d44dd674..00000000 100644
 +            }
 +            game |= [self gameBegin:t]; continue;
 +        }
-@@ -675,1 +713,6 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+@@ -674,1 +702,6 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
 -        if (_tap) { game |= [self gameBegin:t]; continue; }
 +        if (_tap) {
 +            if ([self usesNativeCameraMouse] && !_cameraMouseActive && [self inCameraMouseArea:p]) {
@@ -166,21 +166,22 @@ index d44dd674..00000000 100644
 +            }
 +            game |= [self gameBegin:t]; continue;
 +        }
-@@ -680,1 +723,2 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+@@ -680,1 +713,2 @@
 -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
 +        if (kind == C_NONE && [self usesNativeCameraMouse] && !_cameraMouseActive && [self inCameraMouseArea:p]) kind = C_MOUSE;
 +        else if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
-@@ -683,1 +727,2 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+@@ -683,1 +718,2 @@
 +        else if (kind == C_MOUSE) { [_owner setObject:@(C_MOUSE) forKey:t]; [self cameraMouseBeginAt:p]; }
          else game |= [self gameBegin:t];
-@@ -697,1 +742,2 @@ - (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+@@ -697,1 +733,2 @@
 +        else if (c == C_MOUSE) [self cameraMouseMoveTo:p];
          else if (c == C_GAME) game = YES;
-@@ -704,1 +750,2 @@ - (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
+@@ -704,1 +740,2 @@
 +        if ((v & 0xff) == C_MOUSE) [self cameraMouseEnd];
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
-@@ -714,1 +761,1 @@ - (void)reset {
--- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
-+- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraMouseEnd]; if (_nmActive || dm_joy_mouse_wanted()) { _nmActive = NO; dm_host_mouse(0.f, 0.f, 0.f, 0.f, 0, 0, 0, DM_HOST_MOUSE_FLAG_RESET); } [self pushGame]; [self recompute]; }
+@@ -714,1 +751,2 @@
+-- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
++- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraMouseEnd]; [self pushGame]; [self recompute]; }
++
 -- 
 2.45.2
