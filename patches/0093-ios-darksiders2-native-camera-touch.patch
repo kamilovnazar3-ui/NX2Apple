@@ -1,0 +1,204 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ChatGPT <noreply@openai.com>
+Date: Mon, 21 Dec 2026 08:04:00 +0000
+Subject: [PATCH] ios: add native Darksiders II camera touch
+
+Upstream-Status: pending
+Reason: Route right-side touch drags directly into the verified Darksiders II camera state update while leaving physical controller axes untouched.
+Issue: kamilovnazar3-ui/NX2Apple#2
+
+---
+diff --git a/dm/host/front.h b/dm/host/front.h
+index 5120d47a..0000000 100644
+--- a/dm/host/front.h
++++ b/dm/host/front.h
+@@ -107,1 +107,3 @@
+ void dm_host_mouse(float nx, float ny, float dx, float dy, int wheel_x, int wheel_y, uint32_t buttons, uint32_t flags);
++void dm_camera_touch_push(float dx, float dy);
++void dm_camera_touch_clear(void);
+
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+index f245fedc..0000000 100644
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -1448,1 +1448,40 @@
+ static _Atomic uint32_t g_jcms_wanted;   // the game reads the mouse sensors (dm_joy_mouse_wanted, with InitializeJcms below)
++// Darksiders II touch deltas are consumed by its camera update through an Observation Gate.
++static pthread_mutex_t g_ds2_camera_touch_mu = PTHREAD_MUTEX_INITIALIZER;
++static _Atomic bool g_ds2_camera_touch_pending;
++static float g_ds2_camera_touch_dx, g_ds2_camera_touch_dy;
++
++void dm_camera_touch_push(float dx, float dy) {
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    g_ds2_camera_touch_dx += dx;
++    g_ds2_camera_touch_dy += dy;
++    atomic_store_explicit(&g_ds2_camera_touch_pending, true, memory_order_release);
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++}
++void dm_camera_touch_clear(void) {
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
++    atomic_store_explicit(&g_ds2_camera_touch_pending, false, memory_order_release);
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++}
++static void dm_camera_touch_apply(void *state) {
++    if (!state || !atomic_load_explicit(&g_ds2_camera_touch_pending, memory_order_acquire)) return;
++    float dx, dy;
++    pthread_mutex_lock(&g_ds2_camera_touch_mu);
++    dx = g_ds2_camera_touch_dx;
++    dy = g_ds2_camera_touch_dy;
++    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
++    atomic_store_explicit(&g_ds2_camera_touch_pending, false, memory_order_release);
++    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
++    if (dx == 0.f && dy == 0.f) return;
++    float *angles = (float *)((char *)state + 0xA0);
++    angles[0] += dx * 2.6f;
++    angles[1] -= dy * 2.6f;
++}
++static void ds2_camera_touch_observe(uint64_t *regs, int param) {
++    (void)param;
++    dm_camera_touch_apply((void *)(uintptr_t)regs[20]);
++}
++__attribute__((constructor)) static void ds2_camera_touch_attach(void) {
++    gate_obs_set(OBS_DS2_CAMERA_TOUCH, ds2_camera_touch_observe);
++}
+
+diff --git a/dm/host/dm.h b/dm/host/dm.h
+index 00000000..00000000 100644
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -207,4 +207,5 @@
+        OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (dm/tools/ue_region.py, hle_svc.c)
+        OBS_SNOWDROP_POOLS = 27,                                        // Snowdrop three-pool allocator's 12 GB reservation load (dm/tools/snowdrop_pools.py, hle_svc.c): param packs xs | xb<<5 | (field>>3)<<10
+        OBS_SNOWDROP_PAGES = 28,                                        // Snowdrop large allocator's 64 KB page limit (w5) right before init (dm/tools/snowdrop_pools.py, hle_svc.c)
+-       OBS_MAX = 29 };
++       OBS_DS2_CAMERA_TOUCH = 29,                                      // Darksiders II TargetCameraState update, x20 = state pointer
++       OBS_MAX = 30 };
+
+diff --git a/dm/games/darksiders2/patches.py b/dm/games/darksiders2/patches.py
+new file mode 100644
+index 00000000..00000000
+--- /dev/null
++++ b/dm/games/darksiders2/patches.py
+@@ -0,0 +1,8 @@
++"""Darksiders II Deathinitive Edition camera touch gate for the verified Switch main build."""
++
++OBS = {
++    # main build ID from Darksiders2.ipa; the site is LDR x0, [x0, #0x30] at TargetCameraState update entry.
++    "173e2edea9e5d9408b125f2cb3436422": [
++        (0x108EE04, 29, "f9401800", "Darksiders II native touch camera: x20 is TargetCameraState*"),
++    ],
++}
+
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index d44dd674..0000000 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -41,1 +41,1 @@
+-enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
++enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_CAMERA, C_CAMERA_IGNORE };   // touch ownership; C_CAMERA adjusts Darksiders II camera directly
+@@ -345,3 +345,5 @@
+     UITouch *_game[16];                           // touches on the game's touch screen by finger slot
+     CGPoint _nmLast; BOOL _nmActive;              // virtual Switch 2 Nmouse state for unclaimed touches / pointer hover
+     UIHoverGestureRecognizer *_nmHover API_AVAILABLE(ios(13.4));
++    CGPoint _cameraTouchLast;
++    BOOL _cameraTouchActive;
+@@ -765,2 +765,23 @@
+ int front_web_touch(void);
++- (BOOL)usesNativeCameraTouch {
++    const char *enabled = getenv("DM_DS2_CAMERA_TOUCH");
++    return enabled && enabled[0] == '1';
++}
++- (BOOL)inCameraTouchArea:(CGPoint)p {
++    CGRect b = _layout.game;
++    return b.size.width > 0 && b.size.height > 0 &&
++           CGRectContainsPoint(b, p) && p.x >= CGRectGetMidX(b);
++}
++- (void)cameraTouchBeginAt:(CGPoint)p {
++    _cameraTouchLast = dm_game_touch_point(_layout.game, p);
++    _cameraTouchActive = YES;
++}
++- (void)cameraTouchMoveTo:(CGPoint)p {
++    if (!_cameraTouchActive) return;
++    CGPoint q = dm_game_touch_point(_layout.game, p);
++    dm_camera_touch_push((float)(q.x - _cameraTouchLast.x),
++                         (float)(q.y - _cameraTouchLast.y));
++    _cameraTouchLast = q;
++}
++- (void)cameraTouchEnd { _cameraTouchActive = NO; }
+ - (BOOL)controlAt:(CGPoint)p {
+@@ -766,1 +787,2 @@
+ - (BOOL)controlAt:(CGPoint)p {
++    if (!_tap && [self usesNativeCameraTouch] && [self inCameraTouchArea:p]) return YES;
+@@ -771,1 +793,1 @@
+-    return _full && !_stick[1] && [self inRightArea:p];
++    return ![self usesNativeCameraTouch] && _full && !_stick[1] && [self inRightArea:p];
+@@ -795,3 +817,9 @@
+-        if (_padOff) { game |= [self gameBegin:t]; continue; }
+         CGPoint p = [t locationInView:self];
+-        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
++        BOOL cameraArea = !_tap && [self usesNativeCameraTouch] && [self inCameraTouchArea:p];
++        if (_padOff) {
++            if (!cameraArea) game |= [self gameBegin:t];
++            else if (_cameraTouchActive) [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
++            else { [_owner setObject:@(C_CAMERA) forKey:t]; [self cameraTouchBeginAt:p]; }
++            continue;
++        }
++        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p) && !cameraArea) { game |= [self gameBegin:t]; continue; }
+@@ -803,2 +831,2 @@
+         if (hit.kind == DM_PAD_HIT_KEY) { [_owner setObject:@(C_BTN | (uint64_t)lockedKey(hit.key) << 8) forKey:t]; continue; }
+         if (_tap) { game |= [self gameBegin:t]; continue; }
+@@ -820,1 +853,6 @@
+-        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
++        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
++        if (kind == C_NONE && cameraArea) {
++            if (_cameraTouchActive) [_owner setObject:@(C_CAMERA_IGNORE) forKey:t];
++            else { [_owner setObject:@(C_CAMERA) forKey:t]; [self cameraTouchBeginAt:p]; }
++            continue;
++        }
+@@ -920,4 +953,10 @@
+         else if (c == C_STICK) { _stickNow[v >> 8] = p;
+             if ((v >> 8) == 1) { CGFloat d = dist(p, _rCentre), R = [self stickR:1];   // the right stick's centre follows a finger past its radius, so turning back responds at once
+                 if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
++        else if (c == C_CAMERA) {
++            NSArray<UITouch *> *samples = [e coalescedTouchesForTouch:t];
++            if (samples.count) {
++                for (UITouch *sample in samples) [self cameraTouchMoveTo:[sample locationInView:self]];
++            } else [self cameraTouchMoveTo:p];
++        }
+         else if (c == C_GAME) game = YES;
+@@ -949,2 +988,7 @@
+         uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
++        if ((v & 0xff) == C_CAMERA) {
++            if (ended) [self cameraTouchMoveTo:[t locationInView:self]];
++            else dm_camera_touch_clear();
++            [self cameraTouchEnd];
++        }
+         if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
+diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
+index 12fc7c8b..0000000 100755
+--- a/dm/ios/tools/build_ipa.sh
++++ b/dm/ios/tools/build_ipa.sh
+@@ -204,1 +204,14 @@
+ # The shader libraries go into the archive as DmIOS.app/msl/<folder>, or an NVN game's as the file DmIOS.app/msl/<folder>.img (main.m sets DM_MSL_DIR to msl)
++mkdir -p Gen/dm || die "mkdir Gen/dm for Darksiders II camera flag"
++if [ -f Gen/dm/env.txt ]; then
++  sed '/^DM_DS2_CAMERA_TOUCH=/d' Gen/dm/env.txt > Gen/dm/env.txt.tmp || die "filter Darksiders II camera flag"
++  mv Gen/dm/env.txt.tmp Gen/dm/env.txt || die "install filtered environment"
++fi
++if [ "$GAME" = "010071800BA98000" ]; then
++  [ -f Gen/dm/env.txt ] || : > Gen/dm/env.txt
++  if grep -q '^# BUILD_ID[[:space:]]*173e2edea9e5d9408b125f2cb3436422$' "$PATCHED/main.fixups.tsv"; then
++    printf '%s\n' 'DM_DS2_CAMERA_TOUCH=1' >> Gen/dm/env.txt || die "write Darksiders II camera flag"
++  else
++    t "Darksiders II native camera touch disabled: unsupported main build ID"
++  fi
++fi
+diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
+index 62ab0ef..0000000 100644
+--- a/docs/env_switches.tsv
++++ b/docs/env_switches.tsv
+@@ -42,0 +43 @@
++DM_DS2_CAMERA_TOUCH	switch	`1` enables the native right-half touch-drag camera path for Darksiders II (010071800BA98000, verified main build 173e2edea9e5d9408b125f2cb3436422); touch deltas are applied through an Observation Gate on the guest camera update thread, independently of physical controller sticks
+-- 
+2.45.2
