@@ -101,7 +101,7 @@ index d44dd674..0000000 100644
  - (BOOL)controlAt:(CGPoint)p {
 @@ -766,1 +787,2 @@
  - (BOOL)controlAt:(CGPoint)p {
-+    if ([self usesNativeCameraTouch] && [self inCameraTouchArea:p]) return YES;
++    if (!_tap && [self usesNativeCameraTouch] && [self inCameraTouchArea:p]) return YES;
 @@ -771,1 +793,1 @@
 -    return _full && !_stick[1] && [self inRightArea:p];
 +    return ![self usesNativeCameraTouch] && _full && !_stick[1] && [self inRightArea:p];
