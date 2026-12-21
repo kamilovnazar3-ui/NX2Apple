@@ -3,10 +3,12 @@ From: ChatGPT <noreply@openai.com>
 Date: Mon, 21 Dec 2026 05:20:00 +0000
 Subject: [PATCH] ios: route Darksiders II camera swipes through HID mouse
 
-Upstream-Status: pending
-Reason: The Switch binary imports nn::hid mouse APIs and exposes mouse camera settings.
-Route right-side iOS swipes into host HID MouseState independently of gamepad axes;
-actual camera response still requires in-device verification.
+Upstream-Status: not-applicable
+Status: EXPERIMENTAL — DO NOT ADD TO patches/series
+Reason: Mouse-related symbol strings exist in the image, but the Darksiders II main module
+does not import nn::hid::GetMouseState, GetMouseStates, or InitializeMouse. This bridge
+cannot drive the game's camera and is retained only as a host-HID implementation probe.
+Superseded by the direct StateCamera / CameraState observation-gate investigation.
 Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
