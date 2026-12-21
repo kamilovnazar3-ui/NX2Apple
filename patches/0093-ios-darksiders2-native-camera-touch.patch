@@ -90,10 +90,9 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
      GCKeyboard *_keyboard;                         // coalesced physical keyboard (GameController)
      NSHashTable<id> *_textEditing;                 // active UITextField / UITextView editors; weak so a deallocated field never sticks editing on
      DmLayout _layout;
-+    UITouch *_game[16];
+     UITouch *_game[16];                            // touches on the game's touch screen by finger slot
 +    CGPoint _cameraTouchLast;
-+    BOOL _cameraTouchActive;                            // touches on the game's touch screen by finger slot
--    UITouch *_game[16];                            // touches on the game's touch screen by finger slot
++    BOOL _cameraTouchActive;
  }
  
  static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
@@ -159,7 +158,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 -        if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
          int hit = _tap ? -1 : [self btnAt:p];   // the menu button took its own touches (menuTakes)
          if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
-+        BOOL faceHit = dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1;
++        BOOL faceHit = !_tap && dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1;
 +        if (cameraArea && !faceHit) { [self cameraTouchDown:t at:p]; continue; }
          if (_tap) { game |= [self gameBegin:t]; continue; }
          // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
