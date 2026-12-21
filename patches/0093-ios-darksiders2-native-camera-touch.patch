@@ -1,15 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ChatGPT <noreply@openai.com>
-Date: Mon, 21 Dec 2026 06:55:00 +0000
-Subject: [PATCH] ios: add native Darksiders II camera touch
+Date: Mon, 21 Dec 2026 07:25:00 +0000
+Subject: [PATCH] ios: add native Darksiders II camera touch gate
 
-Upstream-Status: fork-only
-Reason: Darksiders II needs a title-specific native touch-camera path; route right-side swipes into the guest camera state without synthesizing right-stick input.
-Issue: Darksiders II IPA 010071800BA98000 — native touch camera support
+Use the rewriter's existing OBS gate instead of branching from guest code
+to a host symbol. The gate preserves and replays the original instruction,
+and the host callback consumes relative touch deltas on the game thread.
 
+The profile rule is tied to the exact main build ID in the supplied IPA.
 ---
- 8 files changed, 300 insertions(+), 8 deletions(-)
-
 diff --git a/dm/host/front.h b/dm/host/front.h
 --- a/dm/host/front.h
 +++ b/dm/host/front.h
@@ -21,11 +20,11 @@ diff --git a/dm/host/front.h b/dm/host/front.h
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1,1 +1,31 @@
+@@ -1819,1 +1819,38 @@
  HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
-+ 
-+// Darksiders II native touch-camera deltas. The guest camera update consumes
-+// these on the game thread and adjusts its yaw/pitch fields directly.
++
++// Darksiders II's right-side touch region feeds relative deltas to its native camera.
++// The game-thread observation gate consumes the accumulated movement once per update.
 +static pthread_mutex_t g_ds2_camera_touch_mu = PTHREAD_MUTEX_INITIALIZER;
 +static float g_ds2_camera_touch_dx, g_ds2_camera_touch_dy;
 +
@@ -49,10 +48,28 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 +    g_ds2_camera_touch_dx = g_ds2_camera_touch_dy = 0.f;
 +    pthread_mutex_unlock(&g_ds2_camera_touch_mu);
 +    if (dx == 0.f && dy == 0.f) return;
++
++    // The verified Switch build stores target yaw/pitch at +0xA0/+0xA4.
 +    float *angles = (float *)((char *)state + 0xA0);
 +    angles[0] += dx * 2.6f;
 +    angles[1] -= dy * 2.6f;
 +}
++
++static void ds2_camera_observe(uint64_t *regs, int param) {
++    (void)param;
++    dm_camera_touch_apply((void *)(uintptr_t)regs[20]); // x20 = TargetCameraState*
++}
++__attribute__((constructor)) static void ds2_camera_attach(void) {
++    gate_obs_set(OBS_DS2_CAMERA, ds2_camera_observe);
++}
+diff --git a/dm/host/dm.h b/dm/host/dm.h
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -1,2 +1,3 @@
+        OBS_SNOWDROP_PAGES = 28,                                        // Snowdrop large allocator's 64 KB page limit (w5) right before init (dm/tools/snowdrop_pools.py, hle_svc.c)
+-       OBS_MAX = 29 };
++       OBS_DS2_CAMERA = 29,                                             // Darksiders II TargetCameraState update: consume native touch deltas
++       OBS_MAX = 30 };
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
@@ -182,264 +199,17 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
      if (g_hintShown && _hint.hidden) return;
      if (!_full || _tap || _padOff || !_hintWords.length || CGRectIsEmpty(self.bounds)) { if (!_hint.hidden) [self hideHint]; return; }
      CGFloat u = self.u, fs = fmin(fmax(15 * u, 13), 20);
-diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
---- a/dm/ios/tools/build_ipa.sh
-+++ b/dm/ios/tools/build_ipa.sh
-@@ -1,3 +1,6 @@
-   BUILT=$DD/Build/Products/Release-iphoneos/$FW_NAME.framework
-   [ -f "$BUILT/$FW_NAME" ] || die "no built framework $BUILT"
-+  if [ "$GAME" = "010071800BA98000" ]; then
-+    "${DM_PYTHON:-python3}" "$DM/ios/tools/patch_ds2_camera.py" "$BUILT/$FW_NAME" "$PATCHED/main.fixups.tsv" "$GAME" || die "Darksiders II native camera touch patch"
-+  fi
-   OUTFW=$FRAMEWORK_ONLY/$FW_NAME.framework; mkdir -p "$OUTFW"
-diff --git a/dm/ios/project-framework.yml b/dm/ios/project-framework.yml
---- a/dm/ios/project-framework.yml
-+++ b/dm/ios/project-framework.yml
-@@ -1,1 +1,2 @@
-       - path: framework/ShellGlue.m
-+      - path: framework/CameraTouchHook.S
-diff --git a/dm/ios/tools/gen_objc_namespace.py b/dm/ios/tools/gen_objc_namespace.py
---- a/dm/ios/tools/gen_objc_namespace.py
-+++ b/dm/ios/tools/gen_objc_namespace.py
-@@ -256,9 +256,11 @@
-     return result
- 
- 
-+def collect_exported_symbols(dm_ios_dir: Path | None = None, game_id: str | None = None) -> list[str]:
--def collect_exported_symbols(dm_ios_dir: Path | None = None) -> list[str]:
-     """Return Mach-O symbols (with leading underscore) that DmShellGame must export for dlsym."""
-     names: list[str] = list(BASE_GLUE_SYMBOLS)
-+    if game_id == "010071800BA98000":
-+        names.append("dm_camera_touch_hook_x20")
-     if dm_ios_dir is not None:
-         bootstrap_h = dm_ios_dir / 'Sources' / 'FrameworkBootstrap.h'
-         if bootstrap_h.is_file():
-@@ -370,7 +372,7 @@
-     if args.header is not None:
-         write_if_changed(args.header, render_namespace_header(ns_tag, classes))
-     if args.exports is not None:
-+        symbols = collect_exported_symbols(dm_ios_dir, args.game)
--        symbols = collect_exported_symbols(dm_ios_dir)
-         write_if_changed(args.exports, render_exported_symbols(symbols))
-     if args.print_tag:
-         print(ns_tag)
-diff --git a/dm/ios/framework/CameraTouchHook.S b/dm/ios/framework/CameraTouchHook.S
+diff --git a/dm/games/010071800BA98000/patches.py b/dm/games/010071800BA98000/patches.py
 new file mode 100644
 --- /dev/null
-+++ b/dm/ios/framework/CameraTouchHook.S
-@@ -0,0 +1,45 @@
-+// Guest TargetCameraState::Update enters with x20 = TargetCameraState*.
-+// Preserve caller-saved state around the host delta consumer, then replay
-+// the original ldr x0, [x0, #0x30] instruction.
-+.section __TEXT,__text,regular,pure_instructions
-+.globl _dm_camera_touch_hook_x20
-+.p2align 2
-+_dm_camera_touch_hook_x20:
-+    sub sp, sp, #288
-+    stp x1, x2, [sp, #0]
-+    stp x3, x4, [sp, #16]
-+    stp x5, x6, [sp, #32]
-+    stp x7, x8, [sp, #48]
-+    stp x9, x10, [sp, #64]
-+    stp x11, x12, [sp, #80]
-+    stp x13, x14, [sp, #96]
-+    stp x15, x16, [sp, #112]
-+    stp x17, x18, [sp, #128]
-+    str x30, [sp, #144]
-+    mrs x16, nzcv
-+    str x16, [sp, #152]
-+    stp q0, q1, [sp, #160]
-+    stp q2, q3, [sp, #192]
-+    stp q4, q5, [sp, #224]
-+    stp q6, q7, [sp, #256]
-+    mov x0, x20
-+    bl _dm_camera_touch_apply
-+    ldp q6, q7, [sp, #256]
-+    ldp q4, q5, [sp, #224]
-+    ldp q2, q3, [sp, #192]
-+    ldp q0, q1, [sp, #160]
-+    ldr x17, [sp, #152]
-+    msr nzcv, x17
-+    ldr x30, [sp, #144]
-+    ldp x17, x18, [sp, #128]
-+    ldp x15, x16, [sp, #112]
-+    ldp x13, x14, [sp, #96]
-+    ldp x11, x12, [sp, #80]
-+    ldp x9, x10, [sp, #64]
-+    ldp x7, x8, [sp, #48]
-+    ldp x5, x6, [sp, #32]
-+    ldp x3, x4, [sp, #16]
-+    ldp x1, x2, [sp, #0]
-+    add sp, sp, #288
-+    ldr x0, [x20, #0x30]
-+    ret
-diff --git a/dm/ios/tools/patch_ds2_camera.py b/dm/ios/tools/patch_ds2_camera.py
-new file mode 100644
---- /dev/null
-+++ b/dm/ios/tools/patch_ds2_camera.py
-@@ -1,1 +1,160 @@
-+#!/usr/bin/env python3
-+"""Patch Darksiders II's guest camera update to call the host touch hook."""
-+import argparse
-+import os
-+import re
-+import stat
-+import struct
-+import subprocess
-+import tempfile
-+from pathlib import Path
- 
-+TITLE_ID = "010071800BA98000"
-+LC_SEGMENT_64 = 0x19
-+MH_MAGIC_64 = 0xFEEDFACF
-+CAMERA_FUNCTION = 0x108EDD0
-+HOOK_SITE = 0x108EE04
-+YAW_READ = 0x108F59C
-+PITCH_READ = 0x108F788
-+EXPECTED_TEXT_END = 0x2076060
-+EXPECTED_MAIN_RX_END = 0x2078000
-+EXPECTED_PROLOGUE = bytes.fromhex("ff 03 06 d1 ef 3b 0e 6d ed 33 0f 6d eb 2b 10 6d")
-+EXPECTED_HOOK_INSTRUCTION = bytes.fromhex("00 18 40 f9")
-+EXPECTED_YAW_INSTRUCTION = bytes.fromhex("86 a2 40 bd")
-+EXPECTED_PITCH_INSTRUCTION = bytes.fromhex("82 a6 40 bd")
-+HOOK_SYMBOL = "_dm_camera_touch_hook_x20"
-+
-+
-+def parse_fixups(path):
-+    values = {}
-+    for line in Path(path).read_text(encoding="utf-8").splitlines():
-+        match = re.match(r"\s*#\s*([A-Z_]+)\s+(0x[0-9a-fA-F]+)\s*$", line)
-+        if match:
-+            values[match.group(1)] = int(match.group(2), 16)
-+    return values
-+
-+
-+def find_main_section(data):
-+    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
-+        raise RuntimeError("expected a 64-bit little-endian Mach-O framework")
-+    ncmds = struct.unpack_from("<I", data, 16)[0]
-+    cursor = 32
-+    for _ in range(ncmds):
-+        if cursor + 8 > len(data):
-+            raise RuntimeError("truncated Mach-O load command")
-+        cmd, cmdsize = struct.unpack_from("<II", data, cursor)
-+        if cmdsize < 8 or cursor + cmdsize > len(data):
-+            raise RuntimeError("invalid Mach-O load-command size")
-+        if cmd == LC_SEGMENT_64:
-+            segment = data[cursor + 8:cursor + 24].split(b"\0", 1)[0].decode("ascii")
-+            nsects = struct.unpack_from("<I", data, cursor + 64)[0]
-+            section_cursor = cursor + 72
-+            for _ in range(nsects):
-+                if section_cursor + 80 > cursor + cmdsize:
-+                    raise RuntimeError("truncated Mach-O section table")
-+                sectname = data[section_cursor:section_cursor + 16].split(b"\0", 1)[0].decode("ascii")
-+                segname = data[section_cursor + 16:section_cursor + 32].split(b"\0", 1)[0].decode("ascii")
-+                addr, size = struct.unpack_from("<QQ", data, section_cursor + 32)
-+                fileoff = struct.unpack_from("<I", data, section_cursor + 48)[0]
-+                if segment == "__TEXT" and segname == "__TEXT" and sectname == "__dmmainx0":
-+                    return addr, size, fileoff
-+                section_cursor += 80
-+        cursor += cmdsize
-+    raise RuntimeError("missing __TEXT,__dmmainx0 section")
-+
-+
-+def find_hook_address(binary):
-+    output = subprocess.check_output(["nm", "-gU", str(binary)], text=True, stderr=subprocess.STDOUT)
-+    matches = []
-+    for line in output.splitlines():
-+        fields = line.split()
-+        if len(fields) >= 3 and fields[-1] == HOOK_SYMBOL:
-+            try:
-+                matches.append(int(fields[0], 16))
-+            except ValueError:
-+                pass
-+    if len(matches) != 1:
-+        raise RuntimeError(f"expected one exported {HOOK_SYMBOL}, found {len(matches)}")
-+    return matches[0]
-+
-+
-+def branch_link(site, target):
-+    delta = target - site
-+    if delta & 3:
-+        raise RuntimeError("hook target is not 4-byte aligned")
-+    if delta < -(1 << 27) or delta >= (1 << 27):
-+        raise RuntimeError(f"hook is outside AArch64 BL range: delta={delta:+#x}")
-+    return 0x94000000 | ((delta >> 2) & 0x03FFFFFF)
-+
-+
-+def decode_branch(site, instruction):
-+    if instruction & 0xFC000000 != 0x94000000:
-+        return None
-+    imm26 = instruction & 0x03FFFFFF
-+    if imm26 & (1 << 25):
-+        imm26 -= 1 << 26
-+    return site + (imm26 << 2)
-+
-+
-+def main():
-+    parser = argparse.ArgumentParser()
-+    parser.add_argument("binary", type=Path)
-+    parser.add_argument("fixups", type=Path)
-+    parser.add_argument("title_id")
-+    parser.add_argument("--hook-address", type=lambda value: int(value, 0), help=argparse.SUPPRESS)
-+    args = parser.parse_args()
-+    if args.title_id != TITLE_ID:
-+        raise RuntimeError(f"refusing title {args.title_id}; expected {TITLE_ID}")
-+    fixups = parse_fixups(args.fixups)
-+    if fixups.get("TEXT_END") != EXPECTED_TEXT_END or fixups.get("MAIN_RX_END") != EXPECTED_MAIN_RX_END:
-+        raise RuntimeError("main.fixups.tsv does not match the verified Darksiders II build")
-+    data = bytearray(args.binary.read_bytes())
-+    section_addr, section_size, section_fileoff = find_main_section(data)
-+    if section_size != EXPECTED_MAIN_RX_END:
-+        raise RuntimeError(f"unexpected main section size: {section_size:#x}")
-+    if CAMERA_FUNCTION + len(EXPECTED_PROLOGUE) > fixups["TEXT_END"] or HOOK_SITE + 4 > fixups["TEXT_END"]:
-+        raise RuntimeError("camera hook location lies outside the main text")
-+
-+    def verify(relative, expected, description):
-+        offset = section_fileoff + relative
-+        if offset < 0 or offset + len(expected) > len(data):
-+            raise RuntimeError(f"{description}: file offset out of range")
-+        if bytes(data[offset:offset + len(expected)]) != expected:
-+            raise RuntimeError(f"{description}: code signature mismatch at {relative:#x}")
-+        return offset
-+
-+    verify(CAMERA_FUNCTION, EXPECTED_PROLOGUE, "camera update prologue")
-+    hook_offset = section_fileoff + HOOK_SITE
-+    verify(YAW_READ, EXPECTED_YAW_INSTRUCTION, "camera yaw field")
-+    verify(PITCH_READ, EXPECTED_PITCH_INSTRUCTION, "camera pitch field")
-+    hook_addr = args.hook_address if args.hook_address is not None else find_hook_address(args.binary)
-+    site_addr = section_addr + HOOK_SITE
-+    branch = branch_link(site_addr, hook_addr)
-+    current = struct.unpack_from("<I", data, hook_offset)[0]
-+    if current == branch or decode_branch(site_addr, current) == hook_addr:
-+        print(f"already patched: site={site_addr:#x} hook={hook_addr:#x}")
-+        return
-+    if current != struct.unpack("<I", EXPECTED_HOOK_INSTRUCTION)[0]:
-+        raise RuntimeError(f"unexpected hook-site instruction: {current:#010x}")
-+    struct.pack_into("<I", data, hook_offset, branch)
-+    mode = stat.S_IMODE(args.binary.stat().st_mode)
-+    fd, temporary = tempfile.mkstemp(prefix=args.binary.name + ".", dir=str(args.binary.parent))
-+    try:
-+        with os.fdopen(fd, "wb") as stream:
-+            stream.write(data)
-+        os.chmod(temporary, mode)
-+        os.replace(temporary, args.binary)
-+    finally:
-+        if os.path.exists(temporary):
-+            os.unlink(temporary)
-+    if decode_branch(site_addr, branch) != hook_addr:
-+        raise RuntimeError("BL encoding verification failed")
-+    print(f"patched DS2 camera touch: site={site_addr:#x} hook={hook_addr:#x}")
-+
-+
-+if __name__ == "__main__":
-+    try:
-+        main()
-+    except Exception as error:
-+        raise SystemExit(f"DS2 camera patch failed: {error}")
-+
-
--- 
-2.45.2
++++ b/dm/games/010071800BA98000/patches.py
+@@ -0,0 +1,6 @@
++# Darksiders II Deathinitive Edition, build ID from the supplied IPA's main.fixups.tsv.
++# Gate the camera update before its original ldr x0, [x0, #0x30] instruction.
++OBS = {
++    "173e2edea9e5d9408b125f2cb3436422": [
++        (0x108ee04, 29, "f9401800", "Darksiders II native right-side touch camera"),
++    ],
++}
 -- 
 2.45.2
