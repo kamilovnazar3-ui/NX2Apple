@@ -9,9 +9,9 @@ touch movement as relative mouse deltas, independently of virtual/physical
 gamepad axes. Keep the HID mouse disconnected for every other title.
 ---
  dm/host/front.h              |  5 +++++
- dm/host/hle_hid.c             | 84 +++++++++++++++++++++++++++++++++++++++----
- dm/ios/Sources/DmGamepad.m    | 54 ++++++++++++++++++++++++++---
- 3 files changed, 131 insertions(+), 12 deletions(-)
+ dm/host/hle_hid.c             | 86 ++++++++++++++++++++++++++++++++++++++++++++++++++++++------
+ dm/ios/Sources/DmGamepad.m    | 54 ++++++++++++++++++++++++++++++++++++++++++++++-------
+ 3 files changed, 132 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
 index 0e52fa744151ba0509bac452735944176bb5d6c0..00000000 100644
@@ -102,11 +102,12 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +}
  // SDK 20.5.3's MouseHandle overloads dispatch the ordinary mouse (GetMouseHandle returns 0) to the same operations.
  // The debug mouse has no samples on the host either. GetMouseHandle itself makes a value without HID IPC and runs in the SDK.
-@@ -1828,5 +1896,17 @@ HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEiRKNS0_11MouseHandleE",
+@@ -1827,5 +1889,17 @@ HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEiRKNS0_11MouseHandleE",
            void *out, int n, const uint32_t *handle) { (void)handle; return h_hid_MouseStates(out, n); }
 -// Single state (13 Sentinels calls it every frame; without the hook the sdk aborts on its uninitialized mouse resource): MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}; attributes 0 = not connected
 +// Single state: MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}.
- HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: virtual HID mouse when enabled (MouseState 0x28 bytes)", void, h_hid_MouseState, void *s) {
+-HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: not connected (MouseState 0x28 bytes zeroed)", void, h_hid_MouseState, void *s) {
++HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: virtual HID mouse when enabled (MouseState 0x28 bytes)", void, h_hid_MouseState, void *s) {
 -    memset(s, 0, 0x28); ((int64_t *)s)[0] = atomic_fetch_add(&g_sampling, 1) + 1;
 +    if (!s) return;
 +    HidMouseState state = {0};
@@ -203,7 +204,7 @@ index d89e00d921a4a8e518f9ff95a9b8a54df36b32c7..00000000 100644
 @@ -706,1 +746,2 @@
 +        if ((v & 0xff) == C_MOUSE) [self cameraMouseEnd];
          if ((v & 0xff) == C_GAME && (v >> 8) < 16) { _game[v >> 8] = nil; game = YES; }
-@@ -714,0 +755,0 @@
+@@ -714,1 +755,1 @@
 -- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self pushGame]; [self recompute]; }
 +- (void)reset { [_owner removeAllObjects]; [_faceOf removeAllObjects]; _stick[0] = _stick[1] = nil; for (int i = 0; i < 16; i++) _game[i] = nil; [self cameraMouseEnd]; [self pushGame]; [self recompute]; }
 -- 
