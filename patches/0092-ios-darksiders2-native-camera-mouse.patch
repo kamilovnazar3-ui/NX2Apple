@@ -98,7 +98,7 @@ index 00000000..00000000 100644
            void *out, int n, const uint32_t *handle) { (void)handle; return h_hid_MouseStates(out, n); }
 -// Single state (13 Sentinels calls it every frame; without the hook the sdk aborts on its uninitialized mouse resource): MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}; attributes 0 = not connected
 +// Single state: MouseState is 0x28 bytes {sampling number i64, x, y, dx, dy, wheel dx, dy, buttons, attributes}.
- HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: not connected (MouseState 0x28 bytes zeroed)", void, h_hid_MouseState, void *s) {
+ HLE_FORCE("_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE", "mouse state: virtual HID mouse when enabled (MouseState 0x28 bytes)", void, h_hid_MouseState, void *s) {
 -    memset(s, 0, 0x28); ((int64_t *)s)[0] = atomic_fetch_add(&g_sampling, 1) + 1;
 +    if (!s) return;
 +    HidMouseState state = {0};
