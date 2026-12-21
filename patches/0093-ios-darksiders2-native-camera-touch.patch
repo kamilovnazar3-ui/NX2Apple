@@ -126,7 +126,7 @@ index d44dd674..0000000 100644
 +        }
          if (_tap) { game |= [self gameBegin:t]; continue; }
 @@ -780,1 +813,1 @@
-         -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
+ -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
 +        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p] && ![self usesNativeCameraTouch]) { kind = C_STICK; idx = 1; _rCentre = p; [self hideHint]; }   // the right stick: centred where the touch lands (the hint's job is done)
 @@ -880,4 +913,10 @@
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
