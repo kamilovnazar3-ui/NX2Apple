@@ -167,7 +167,7 @@ index d44dd674..0000000 100644
 +            } else [self cameraTouchMoveTo:p];
 +        }
          else if (c == C_GAME) game = YES;
-@@ -949,2 +988,6 @@
+@@ -949,2 +988,7 @@
          uint64_t v = [_owner objectForKey:t].unsignedLongLongValue;
 +        if ((v & 0xff) == C_CAMERA) {
 +            if (ended) [self cameraTouchMoveTo:[t locationInView:self]];
