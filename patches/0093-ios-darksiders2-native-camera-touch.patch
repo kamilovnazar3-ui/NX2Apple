@@ -424,5 +424,12 @@ index 00000000..00000000
 +    except Exception as error:
 +        raise SystemExit(f"DS2 camera patch failed: {error}")
 +
+diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
+index 8a0d0000..00000000 100644
+--- a/docs/env_switches.tsv
++++ b/docs/env_switches.tsv
+@@ -43,1 +43,2 @@
+ DM_DYNAMIC_RESOLUTION	player	`1` lets the game's own dynamic resolution run, `0` (default) keeps full resolution; only on the builds that declare the DYNAMIC_RESOLUTION capability: NieR:Automata 1.0.3 (its patches.py; scales between 70 and 100 %, `hle_fpslock.c` `k_nier_dr`) and Ocarina of Time (its frame step stub of the level function, state page +0x40: on, it steps one level at a time on the measured load, as the game's own extrapolation from pixel count kept it at its lowest level on Apple GPUs). The launcher's Dynamic resolution
++DM_DS2_CAMERA_TOUCH	switch	`1` enables the native right-half touch-drag camera path for Darksiders II (010071800BA98000); touch deltas are applied on the guest camera update thread, independently of physical controller sticks
 -- 
 2.45.2
