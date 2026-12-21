@@ -11,8 +11,8 @@ Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
  dm/host/hle_hid.c             | 91 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
- dm/ios/Sources/DmGamepad.m    | 55 ++++++++++++++++++++++++++++++++++++++++++++++++++-------
- 3 files changed, 138 insertions(+), 13 deletions(-)
+ dm/ios/Sources/DmGamepad.m    | 58 ++++++++++++++++++++++++++++++++++++++++++++++++++++++--------
+ 3 files changed, 142 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
 index 0e52fa744151ba0509bac452735944176bb5d6c0..00000000 100644
@@ -205,8 +205,12 @@ index d89e00d921a4a8e518f9ff95a9b8a54df36b32c7..00000000 100644
 @@ -684,1 +722,2 @@
 +        else if (kind == C_MOUSE) { [_owner setObject:@(C_MOUSE) forKey:t]; [self cameraMouseBeginAt:p]; }
          else game |= [self gameBegin:t];
-@@ -697,1 +736,2 @@
-+        else if (c == C_MOUSE) [self cameraMouseMoveTo:p];
+@@ -697,1 +736,6 @@
++        else if (c == C_MOUSE) {
++            NSArray<UITouch *> *samples = [e coalescedTouchesForTouch:t];
++            if (samples.count) for (UITouch *sample in samples) [self cameraMouseMoveTo:[sample locationInView:self]];
++            else [self cameraMouseMoveTo:p];
++        }
          else if (c == C_GAME) game = YES;
 @@ -706,1 +746,2 @@
 +        if ((v & 0xff) == C_MOUSE) [self cameraMouseEnd];
