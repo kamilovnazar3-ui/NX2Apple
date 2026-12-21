@@ -189,7 +189,7 @@ new file mode 100644
 index 00000000..00000000
 --- /dev/null
 +++ b/dm/ios/framework/CameraTouchHook.S
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,68 @@
 +// x20 is TargetCameraState*. Preserve guest volatile GPRs, all SIMD registers and NZCV
 +// around the host C call; x0 is intentionally replaced by the original LDR result.
 +.section __TEXT,__text,regular,pure_instructions
