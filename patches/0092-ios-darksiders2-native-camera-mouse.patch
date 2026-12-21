@@ -4,9 +4,10 @@ Date: Mon, 21 Dec 2026 05:20:00 +0000
 Subject: [PATCH] ios: route Darksiders II camera swipes through HID mouse
 
 Upstream-Status: pending
-Reason: Darksiders II imports the legacy nn::hid MouseState API. Feed right-side
-touch movement as relative mouse deltas, independently of virtual/physical
-gamepad axes. Keep the HID mouse disconnected for every other title.
+Reason: The title's assets/runtime include mouse-related settings and camera state.
+Expose the host HID MouseState path and route right-side iOS swipes as relative
+mouse deltas, independently of virtual/physical gamepad axes. Runtime polling
+by the game still requires in-device verification.
 ---
  dm/host/front.h              |  5 +++++
  dm/host/hle_hid.c             | 86 ++++++++++++++++++++++++++++++++++++++++++++++++++++++------
