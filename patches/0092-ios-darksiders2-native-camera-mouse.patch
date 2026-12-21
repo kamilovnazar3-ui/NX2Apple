@@ -14,7 +14,7 @@ gamepad axes. Keep the HID mouse disconnected for every other title.
  3 files changed, 128 insertions(+), 10 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
-index 00000000..00000000 100644
+index 0e52fa744151ba0509bac452735944176bb5d6c0..00000000 100644
 --- a/dm/host/front.h
 +++ b/dm/host/front.h
 @@ -96,4 +96,9 @@ typedef struct { uint32_t id; float x, y; } dm_touch;
@@ -28,7 +28,7 @@ index 00000000..00000000 100644
  
  // Save not written (called by the host's hle_fs.c; the iOS front end provides a strong implementation of the same name that shows the native prompt "Not enough storage. Progress was not saved"; the default weak implementation only logs).
 diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
-index 00000000..00000000 100644
+index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
 @@ -1818,5 +1818,67 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
@@ -123,7 +123,7 @@ index 00000000..00000000 100644
 +    memcpy(s, &state, sizeof state);
  }
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 00000000..00000000 100644
+index d89e00d921a4a8e518f9ff95a9b8a54df36b32c7..00000000 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -41,1 +41,1 @@
