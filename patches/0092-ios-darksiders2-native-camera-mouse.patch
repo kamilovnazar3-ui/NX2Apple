@@ -4,15 +4,15 @@ Date: Mon, 21 Dec 2026 05:20:00 +0000
 Subject: [PATCH] ios: route Darksiders II camera swipes through HID mouse
 
 Upstream-Status: pending
-Reason: The title's assets/runtime include mouse-related settings and camera state.
-Expose the host HID MouseState path and route right-side iOS swipes as relative
-mouse deltas, independently of virtual/physical gamepad axes. Runtime polling
-by the game still requires in-device verification.
+Reason: The Switch binary imports nn::hid mouse APIs and exposes mouse camera settings.
+Route right-side iOS swipes into host HID MouseState independently of gamepad axes;
+actual camera response still requires in-device verification.
+Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
- dm/host/hle_hid.c             | 86 ++++++++++++++++++++++++++++++++++++++++++++++++++++++------
+ dm/host/hle_hid.c             | 88 +++++++++++++++++++++++++++++++++++++++++++++++++++++++------
  dm/ios/Sources/DmGamepad.m    | 53 ++++++++++++++++++++++++++++++++++++++++++++++------
- 3 files changed, 132 insertions(+), 12 deletions(-)
+ 3 files changed, 137 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
 index 0e52fa744151ba0509bac452735944176bb5d6c0..00000000 100644
@@ -32,7 +32,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1818,5 +1818,67 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
+@@ -1818,5 +1818,72 @@ HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 -// Mouse / keyboard: not connected
 -HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
 -HLE_FORCE("_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi", "mouse states: 0 entries", int, h_hid_MouseStates, void *out, int n) { (void)out; (void)n; return 0; }
@@ -91,12 +91,17 @@ index 0d7c4b01224a7b6fe30d2dd28007d0c18778effa..00000000 100644
 +    int64_t available = g_hid_mouse_n - g_hid_mouse_read_n;
 +    int count = (int)(available < n ? available : n);
 +    if (count > HID_MOUSE_RING) count = HID_MOUSE_RING;
++    HidMouseState *states = out;
 +    if (count > 0) {
-+        HidMouseState *states = out;
 +        for (int i = 0; i < count; i++)
 +            states[i] = g_hid_mouse_ring[(g_hid_mouse_n - 1 - i) % HID_MOUSE_RING];
 +        g_hid_mouse_read_n = g_hid_mouse_n;
 +        g_hid_mouse_pending_dx = g_hid_mouse_pending_dy = 0;
++    } else {
++        // Keep the virtual pointer discoverable between movement events.
++        states[0] = (HidMouseState){atomic_fetch_add(&g_sampling, 1) + 1,
++                                    g_hid_mouse_x, g_hid_mouse_y, 0, 0, 0, 0, 0, 2u};
++        count = 1;
 +    }
 +    pthread_mutex_unlock(&g_hid_mouse_mu);
 +    return count;
