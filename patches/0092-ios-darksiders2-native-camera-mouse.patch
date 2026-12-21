@@ -5,6 +5,7 @@ Subject: [PATCH] ios: feed Darksiders II camera swipes through Switch HID mouse
 
 Upstream-Status: pending
 Reason: Darksiders II's legacy nn::hid MouseState API must receive relative touch deltas. Keep the gesture independent from virtual and physical gamepad sticks.
+Issue: none (user-requested Darksiders II native camera swipe)
 ---
  dm/host/hle_hid.c          | 70 ++++++++++++++++++++++++++++++++---
  dm/ios/Sources/DmGamepad.m | 66 ++++++++++++++++++++++++++++++---
@@ -14,7 +15,7 @@ diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
 index f245fedc..00000000 100644
 --- a/dm/host/hle_hid.c
 +++ b/dm/host/hle_hid.c
-@@ -1818,7 +1818,58 @@ HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", "vibration: update one channel", void, h_hid_SendVib, const uint32_t *h, const dm_vibration *v) { vib_send(h, v, 1); }
+@@ -1818,7 +1818,69 @@ HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", "vibration: update one channel", void, h_hid_SendVib, const uint32_t *h, const dm_vibration *v) { vib_send(h, v, 1); }
  HLE_FORCE("_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", "vibration batch: update all channels atomically", Result, h_hid_SendVibs, const uint32_t *h, const dm_vibration *v, int n) { vib_send(h, v, n); return RES_OK; }
 -// Mouse / keyboard: not connected
 -HLE_FORCE("_ZN2nn3hid15InitializeMouseEv", "mouse; not provided by the host", void, h_hid_InitMouse, void) {}
@@ -73,6 +74,17 @@ index f245fedc..00000000 100644
 +    pthread_mutex_unlock(&g_jcms_mu);
 +    return count;
 +}
++HLE_FORCE("_ZN2nn3hid6detail15InitializeMouseEv", "Darksiders II: initialize the virtual HID mouse (detail entry)", void, h_hid_InitMouseDetail, void) {
++    h_hid_InitMouse();
++}
++HLE_FORCE("_ZN2nn3hid6detail14GetMouseStatesEPiPNS0_10MouseStateEi", "Darksiders II: virtual HID mouse history (detail entry)", Result, h_hid_MouseStatesDetail, int *count, void *out, int n) {
++    if (count) *count = h_hid_MouseStates(out, n);
++    return RES_OK;
++}
++HLE_FORCE("_ZN2nn3hid6detail13GetMouseStateEPNS0_10MouseStateE", "Darksiders II: virtual HID mouse current state (detail entry)", Result, h_hid_MouseStateDetail, void *out) {
++    if (out) hid_mouse_current((HidMouseState *)out, 1);
++    return RES_OK;
++}
  // SDK 20.5.3's MouseHandle overloads dispatch the ordinary mouse (GetMouseHandle returns 0) to the same operations.
  // The debug mouse has no samples on the host either. GetMouseHandle itself makes a value without HID IPC and runs in the SDK.
  HLE_FORCE("_ZN2nn3hid15InitializeMouseERKNS0_11MouseHandleE", "mouse initialization by handle", void, h_hid_InitMouseHandle, const uint32_t *handle) {
@@ -87,7 +99,7 @@ diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
 index d44dd674..00000000 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
-@@ -24,1 +24,1 @@
+@@ -41,1 +41,1 @@
 -enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME };   // which control a touch holds; C_GAME: none, the touch goes to the game's touch screen (finger slot << 8)
 +enum { C_NONE = 0, C_STICK, C_DPAD, C_FACE, C_BTN, C_GAME, C_MOUSE };   // C_MOUSE: relative HID mouse movement for Darksiders II camera
 @@ -349,2 +349,3 @@ @implementation DmGamepad {
