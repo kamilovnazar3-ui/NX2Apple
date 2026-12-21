@@ -10,8 +10,8 @@ actual camera response still requires in-device verification.
 Issue: Darksiders II native touch-camera request
 ---
  dm/host/front.h              |  5 +++++
- dm/host/hle_hid.c             | 88 +++++++++++++++++++++++++++++++++++++++++++++++++++++++------
- dm/ios/Sources/DmGamepad.m    | 53 ++++++++++++++++++++++++++++++++++++++++++++++------
+ dm/host/hle_hid.c             | 91 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
+ dm/ios/Sources/DmGamepad.m    | 54 ++++++++++++++++++++++++++++++++++++++++++++++++++-------
  3 files changed, 137 insertions(+), 13 deletions(-)
 
 diff --git a/dm/host/front.h b/dm/host/front.h
