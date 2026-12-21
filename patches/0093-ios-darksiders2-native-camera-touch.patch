@@ -179,7 +179,7 @@ diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
 index 12fc7c8b..0000000 100755
 --- a/dm/ios/tools/build_ipa.sh
 +++ b/dm/ios/tools/build_ipa.sh
-@@ -204,1 +204,13 @@
+@@ -204,1 +204,14 @@
  # The shader libraries go into the archive as DmIOS.app/msl/<folder>, or an NVN game's as the file DmIOS.app/msl/<folder>.img (main.m sets DM_MSL_DIR to msl)
 +mkdir -p Gen/dm || die "mkdir Gen/dm for Darksiders II camera flag"
 +if [ -f Gen/dm/env.txt ]; then
